@@ -36,13 +36,14 @@ public class GraveStorageManager {
 			ConfigurationSection dbSection = plugin.getConfigFile().getData().getConfigurationSection("Database");
 			if (dbSection == null) {
 				plugin.getLogger().severe("Database section missing, falling back to FLATFILE");
-				backend = new FlatFileGraveStorageBackend(new GraveLocations(plugin));
+                type = DataStorageType.FLATFILE;
+				backend = new FlatFileGraveStorageBackend(plugin.getGravesConfig());
 			} else {
 				String tableName = "gravestones_graves";
 				backend = new MySQLGraveStorageBackend(plugin, tableName, dbSection);
 			}
 		} else {
-			backend = new FlatFileGraveStorageBackend(new GraveLocations(plugin));
+			backend = new FlatFileGraveStorageBackend(plugin.getGravesConfig());
 		}
 
 		backend.init();
@@ -150,6 +151,13 @@ public void updateExistingGrave(GravesConfig grave, boolean broken) {
 			backend.saveBrokenGraves(list);
 		}
 	}
+
+    /** Selected YAML backend can publish an explicit restore as one document write. */
+    public boolean restoreReadableRecord(GravesConfig restored, java.util.function.BooleanSupplier admission) {
+        if (!(backend instanceof FlatFileGraveStorageBackend flat)) return false;
+        flat.restoreReadableRecord(restored, admission);
+        return true;
+    }
 
 	/**
 	 * Close backend.

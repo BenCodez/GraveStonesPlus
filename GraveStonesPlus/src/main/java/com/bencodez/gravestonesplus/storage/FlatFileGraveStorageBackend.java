@@ -48,6 +48,10 @@ public class FlatFileGraveStorageBackend implements GraveStorageBackend {
 		graveLocations.saveData();
 	}
 
+    void restoreReadableRecord(GravesConfig restored, java.util.function.BooleanSupplier admission) {
+        graveLocations.restoreReadableRecord(restored, admission);
+    }
+
 	@Override
 	public void close() {
 		// no-op

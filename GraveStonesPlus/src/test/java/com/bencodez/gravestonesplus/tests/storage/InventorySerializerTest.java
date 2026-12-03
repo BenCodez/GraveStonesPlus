@@ -124,4 +124,10 @@ class InventorySerializerTest {
         assertThrows(IOException.class, () -> InventorySerializer.decode(encoded));
     }
 
+    @Test void negativePositionalCountIsCorruptionNotAnEmptyInventory() throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        try (var output = new BukkitObjectOutputStream(bytes)) { output.writeInt(-1); }
+        assertThrows(IOException.class, () -> InventorySerializer.decode(Base64.getEncoder().encodeToString(bytes.toByteArray())));
+    }
+
 }

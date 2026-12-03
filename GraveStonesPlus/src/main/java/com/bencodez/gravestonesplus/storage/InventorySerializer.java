@@ -82,6 +82,7 @@ public final class InventorySerializer {
             // because its count was not flushed before extracting the bytes.
             if (bytes.length == 4) return items;
             int size = ois.readInt();
+            if (size < 0) throw new IOException("Invalid positional item count");
             for (int i = 0; i < size; i++) {
                 try {
                     ItemStack item = (ItemStack) ois.readObject();
@@ -94,8 +95,13 @@ public final class InventorySerializer {
             }
             // A legacy frame ends cleanly. Once any suffix byte exists,
             // require the complete marker instead of swallowing partial EOF.
+            int physicalTail = bais.available();
             int first = ois.read();
-            if (first == -1) return items;
+            if (first == -1) {
+                // Primitive-block EOF can hide an object token or consume a reset token; neither is clean legacy EOF.
+                if (physicalTail != 0) throw new IOException("Unexpected inventory suffix token");
+                return items;
+            }
             int marker = (first << 24) | (ois.readUnsignedByte() << 16)
                     | (ois.readUnsignedByte() << 8) | ois.readUnsignedByte();
             if (marker != SLOT_KEYS) throw new IOException("Invalid slot-key marker");
@@ -108,6 +114,8 @@ public final class InventorySerializer {
                 ItemStack item = items.remove(size - count + i);
                 if (item != null) items.put(slot, item);
             }
+            // Primitive bytes can be buffered inside ObjectInputStream; other tokens may remain in the raw stream.
+            if (bais.available() != 0 || ois.read() != -1) throw new IOException("Surplus slot-key data");
         }
         return items;
     }

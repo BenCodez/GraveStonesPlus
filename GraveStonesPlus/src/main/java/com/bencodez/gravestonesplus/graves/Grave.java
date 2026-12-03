@@ -93,6 +93,7 @@ public class Grave {
 	public Grave(GraveStonesPlus plugin, GravesConfig gravesConfig) {
 		this.plugin = plugin;
 		this.gravesConfig = gravesConfig;
+		this.remove = gravesConfig.isDestroyed();
 	}
 
 	/**
@@ -206,6 +207,11 @@ public class Grave {
 	 * Creates the grave marker in the world based on the stored display type.
 	 */
 	public void createGrave() {
+        if (gravesConfig.hasUnreadableItems()) return;
+		createGrave(false);
+	}
+
+	private void createGrave(final boolean recoveryOnly) {
 		final Grave grave = this;
 
 		final GraveDisplayType typeToUse = getStoredDisplayTypeOrDefault();
@@ -217,10 +223,14 @@ public class Grave {
 
 				@Override
 				public void run() {
+					if (remove || gravesConfig.isDestroyed()
+							|| (recoveryOnly && !isReplaceableMarkerBlock())) {
+						return;
+					}
 					loadChunk(false);
 
 					Block block = grave.getGravesConfig().getLocation().getBlock();
-					block.setType(Material.CHEST);
+					block.setType(Material.CHEST, false);
 
 					// Fake chest only: cosmetic name, do not store items in chest inventory
 					if (block.getState() instanceof Chest) {
@@ -240,6 +250,10 @@ public class Grave {
 
 				@Override
 				public void run() {
+					if (remove || gravesConfig.isDestroyed()
+							|| (recoveryOnly && !isReplaceableMarkerBlock())) {
+						return;
+					}
 					loadChunk(false);
 
 					Block block = grave.getGravesConfig().getLocation().getBlock();
@@ -250,7 +264,7 @@ public class Grave {
 						itemDisplay.getPersistentDataContainer().set(plugin.getKey(), PersistentDataType.INTEGER, 1);
 					}
 
-					block.setType(Material.BARRIER);
+					block.setType(Material.BARRIER, false);
 					loadBlockMeta(block);
 				}
 			}, gravesConfig.getLocation());
@@ -262,10 +276,14 @@ public class Grave {
 
 				@Override
 				public void run() {
+					if (remove || gravesConfig.isDestroyed()
+							|| (recoveryOnly && !isReplaceableMarkerBlock())) {
+						return;
+					}
 					loadChunk(false);
 
 					Block block = grave.getGravesConfig().getLocation().getBlock();
-					block.setType(Material.PLAYER_HEAD);
+					block.setType(Material.PLAYER_HEAD, false);
 					if (block.getState() instanceof Skull) {
 						Skull skull = (Skull) block.getState();
 						skull.setOwningPlayer(Bukkit.getOfflinePlayer(getGravesConfig().getUuid()));
@@ -324,7 +342,7 @@ public class Grave {
 			Location hologramLocation = gravesConfig.getLocation().getBlock().getLocation().clone().add(.5, 0, .5);
 			for (Entity entity : hologramLocation.getWorld().getNearbyEntities(hologramLocation, 1, 3, 1)) {
 				if (entity.getType().equals(EntityType.ARMOR_STAND)
-						|| entity.getType().equals(EntityType.ITEM_DISPLAY)) {
+						|| "ITEM_DISPLAY".equals(entity.getType().name())) {
 					if (entity.getPersistentDataContainer().has(plugin.getKey(), PersistentDataType.INTEGER)) {
 						Integer value = entity.getPersistentDataContainer().get(plugin.getKey(),
 								PersistentDataType.INTEGER);
@@ -435,6 +453,7 @@ public class Grave {
 	 * @param reason Removal reason
 	 */
 	public void removeGrave(final GraveRemoveReason reason) {
+        if (gravesConfig.hasUnreadableItems()) return;
 		// Always handle remove on main thread because timers call from async thread
 		if (!Bukkit.isPrimaryThread()) {
 			plugin.getBukkitScheduler().runTask(plugin, () -> {
@@ -500,6 +519,7 @@ public class Grave {
 		}
 
 		final long durationMillis = duration.getMillis();
+        if (gravesConfig.hasUnreadableItems()) return;
 		long deathTime = gravesConfig.getTime();
 		long expireTime = deathTime + durationMillis;
 		long delay = expireTime - System.currentTimeMillis();
@@ -589,10 +609,46 @@ public class Grave {
 		}
 	}
 
+	private ItemBuilder getGUIIcon() {
+		// Respect the global opt-out from player profiles in recovery menus too.
+		if (plugin.getConfigFile().getGraveDisplayTypeEnum() == GraveDisplayType.CHEST) {
+			return new ItemBuilder(Material.CHEST);
+		}
+		return new ItemBuilder(Material.PLAYER_HEAD)
+				.setSkullOwner(Bukkit.getOfflinePlayer(gravesConfig.getUuid()));
+	}
+
+	/**
+	 * Repair an active grave whose cosmetic block was lost to fluids or physics.
+	 * Never overwrite a replacement solid block or resurrect a broken record.
+	 *
+	 * @return whether the marker is present or repair was scheduled
+	 */
+	public boolean recoverMissingMarker() {
+        if (gravesConfig.hasUnreadableItems()) return false;
+		if (remove || gravesConfig.isDestroyed()) {
+			return false;
+		}
+		if (isValid()) {
+			return true;
+		}
+		if (isReplaceableMarkerBlock()) {
+			createGrave(true);
+			return true;
+		}
+		return false;
+	}
+
+	private boolean isReplaceableMarkerBlock() {
+		Material material = gravesConfig.getLocation().getBlock().getType();
+		return material == Material.AIR || material == Material.CAVE_AIR || material == Material.VOID_AIR
+				|| material == Material.WATER || material == Material.LAVA;
+	}
+
 	public BInventoryButton getGUIItem() {
 		Location loc = gravesConfig.getLocation();
 		BInventoryButton b = new BInventoryButton(
-				new ItemBuilder(Material.PLAYER_HEAD).setSkullOwner(Bukkit.getOfflinePlayer(gravesConfig.getUuid()))
+				getGUIIcon()
 						.setName("&3&l" + gravesConfig.getPlayerName())
 						.addLoreLine("&3" + "Location: " + loc.getWorld().getName() + " (" + loc.getBlockX() + ","
 								+ loc.getBlockY() + "," + loc.getBlockZ() + ")")
@@ -628,7 +684,7 @@ public class Grave {
 	public BInventoryButton getGUIItemBroken() {
 		Location loc = gravesConfig.getLocation();
 		BInventoryButton b = new BInventoryButton(
-				new ItemBuilder(Material.PLAYER_HEAD).setSkullOwner(Bukkit.getOfflinePlayer(gravesConfig.getUuid()))
+				getGUIIcon()
 						.setName("&3&l" + gravesConfig.getPlayerName())
 						.addLoreLine("&3" + "Location: " + loc.getWorld().getName() + " (" + loc.getBlockX() + ","
 								+ loc.getBlockY() + "," + loc.getBlockZ() + ")")
@@ -641,17 +697,9 @@ public class Grave {
 			public void onClick(ClickEvent clickEvent) {
 				Grave grave = (Grave) getData("grave");
 				if (clickEvent.getClick().equals(ClickType.SHIFT_RIGHT)) {
-					loadChunk(true);
-					grave.createGrave();
-					plugin.getBukkitScheduler().runTask(plugin, new Runnable() {
-
-						@Override
-						public void run() {
-							grave.createHologram();
-						}
-					}, grave.getGravesConfig().getLocation());
-					plugin.recreateBrokenGrave(grave);
-					clickEvent.getWhoClicked().sendMessage(MessageAPI.colorize("&cGrave readded"));
+                    boolean admitted = plugin.tryRecreateBrokenGrave(grave);
+                    clickEvent.getWhoClicked().sendMessage(MessageAPI.colorize(admitted
+                            ? "&cGrave readded" : "&cGrave could not be readded"));
 				} else if (clickEvent.getClick().equals(ClickType.SHIFT_LEFT)) {
 					openGUIWithItems(clickEvent.getPlayer());
 				} else {
@@ -886,13 +934,17 @@ public class Grave {
 	}
 
 	public void createBrokenGrave() {
+        if (gravesConfig.hasUnreadableItems()) return;
+		remove = false;
+		lastClick = 0;
 		gravesConfig.setDestroyed(false);
 		gravesConfig.setDestroyedTime(0);
 		createGrave();
-		createHologram();
+		plugin.getBukkitScheduler().runTask(plugin, this::createHologram, gravesConfig.getLocation());
 	}
 
 	public void dropItemsOnGround(Player p) {
+        if (gravesConfig.hasUnreadableItems()) return;
 		Location loc = getGravesConfig().getLocation();
 		ArrayList<ItemStack> items = new ArrayList<ItemStack>(getGravesConfig().getItems().values());
 		int chance = plugin.getConfigFile().getPercentageDrops();
@@ -1001,6 +1053,7 @@ public class Grave {
 	}
 
 	public void claim(final Player player) {
+        if (gravesConfig.hasUnreadableItems()) return;
 		// Fire claim event (sync). Claim is initiated from sync events/listeners.
 		GraveClaimEvent claimEvent = new GraveClaimEvent(this, player, isOwner(player));
 		callEventSync(claimEvent);

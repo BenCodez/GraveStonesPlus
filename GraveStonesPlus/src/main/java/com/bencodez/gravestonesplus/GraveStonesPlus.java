@@ -90,6 +90,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 		if (grave == null || grave.getGravesConfig() == null) {
 			return;
 		}
+        if (grave.getGravesConfig().hasUnreadableItems()) return;
 		graves.add(grave);
 
 		if (storageManager.isMySQL()) {
@@ -103,6 +104,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 		if (grave == null || grave.getGravesConfig() == null) {
 			return;
 		}
+        if (grave.getGravesConfig().hasUnreadableItems()) return;
 
 		// Remove from active list by key (not object identity)
 		removeFromListByKey(graves, grave);
@@ -120,30 +122,48 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 		}
 	}
 
-	public void recreateBrokenGrave(Grave grave) {
+    public void recreateBrokenGrave(Grave grave) {
+        recreateBrokenGraveAdmitted(grave);
+    }
+
+    /** Logical admission only; this does not acknowledge native marker completion or durable I/O. */
+    public boolean tryRecreateBrokenGrave(Grave grave) {
+        return recreateBrokenGraveAdmitted(grave);
+    }
+
+	private boolean recreateBrokenGraveAdmitted(Grave grave) {
 		if (grave == null || grave.getGravesConfig() == null) {
-			return;
+			return false;
 		}
+        if (grave.getGravesConfig().hasUnreadableItems()) return false;
 
 		// A stale recovery-menu click must not recreate an already active marker.
 		if (!grave.isRemove() && !grave.getGravesConfig().isDestroyed()) {
-			return;
+			return false;
 		}
 
-		grave.createBrokenGrave();
-
-		if (!containsByKey(graves, grave)) {
-			graves.add(grave);
-		}
-		removeFromListByKey(brokenGraves, grave);
-
-		if (storageManager.isMySQL()) {
-			storageManager.setBroken(grave.getGravesConfig(), false);
-		} else {
-			storageManager.saveBrokenGravesFromObjects(brokenGraves);
-			storageManager.saveGravesFromObjects(graves);
-		}
-	}
+        var admitted = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.function.BooleanSupplier admission = () -> {
+            // A different live copy with this identity owns its marker and payload.
+            if (containsByKey(graves, grave)) return false;
+            grave.createBrokenGrave();
+            graves.add(grave);
+            removeFromListByKey(brokenGraves, grave);
+            admitted.set(true);
+            return true;
+        };
+        if (!storageManager.isMySQL()
+                && storageManager.restoreReadableRecord(grave.getGravesConfig(), admission)) return admitted.get();
+        if (!admission.getAsBoolean()) return false;
+        if (storageManager.isMySQL()) {
+            storageManager.setBroken(grave.getGravesConfig(), false);
+        } else {
+            // Preserve the established bulk API for other backend implementations.
+            storageManager.saveBrokenGravesFromObjects(brokenGraves);
+            storageManager.saveGravesFromObjects(graves);
+        }
+        return true;
+    }
 
 	private boolean containsByKey(List<Grave> list, Grave grave) {
 		if (list == null || grave == null || grave.getGravesConfig() == null
@@ -238,7 +258,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 							}
 						}
 					}
-					gravesConfig.setBrokenGraves(brokenGraves);
+					if (!storageManager.isMySQL()) gravesConfig.setBrokenGraves(brokenGraves);
 				}
 			}
 		});

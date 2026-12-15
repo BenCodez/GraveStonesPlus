@@ -3,6 +3,7 @@ package com.bencodez.gravestonesplus.listeners;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 
 import org.bukkit.Location;
@@ -42,6 +43,9 @@ public class PlayerDeathListener implements Listener {
 
 	@EventHandler(priority = EventPriority.HIGHEST)
 	public void onPlayerDeath(PlayerDeathEvent event) {
+		if (!plugin.isEnabled() || plugin.getStorageManager() == null || !plugin.getStorageManager().hasInitializedBackend()) {
+			return;
+		}
 		final Location deathLocation = event.getEntity().getLocation();
 		if (plugin.getConfigFile().getDisabledWorlds().contains(deathLocation.getWorld().getName())) {
 			plugin.debug("Graves in " + deathLocation.getWorld().getName() + " are disabled");
@@ -78,16 +82,7 @@ public class PlayerDeathListener implements Listener {
 		}
 
 		final Player entity = event.getEntity();
-		if (plugin.numberOfGraves(entity.getUniqueId()) >= plugin.getConfigFile().getGraveLimit()) {
-			Grave oldest = plugin.getOldestGrave(entity.getUniqueId());
-			if (oldest != null) {
-				if (plugin.getConfigFile().isDropItemsOnGraveRemoval()) {
-					oldest.dropItemsOnGround(entity);
-				}
-				oldest.removeGrave(GraveRemoveReason.LIMIT_REACHED);
-				entity.sendMessage(MessageAPI.colorize(plugin.getConfigFile().getFormatGraveLimitBreak()));
-			}
-		}
+		final UUID playerId = entity.getUniqueId();
 
 		Location emptyBlock = null;
 		if (deathLocation.getBlock().isEmpty() && deathLocation.getBlockY() > deathLocation.getWorld().getMinHeight()
@@ -114,12 +109,8 @@ public class PlayerDeathListener implements Listener {
 		// Add any other player-related placeholders you might need here
 
 		final String deathMessage = event.getDeathMessage();
-		if (plugin.getConfigFile().isKeepAllExp()) {
-			event.setDroppedExp(getTotalExperience(event.getEntity()));
-		}
-		final int droppedExp = event.getDroppedExp();
-		event.setDroppedExp(0); // Clear Bukkit's default dropped experience
-		event.getDrops().clear(); // Clear Bukkit's default dropped items
+		final int droppedExp = plugin.getConfigFile().isKeepAllExp()
+				? getTotalExperience(entity) : event.getDroppedExp();
 
 		// Store items that will go into the grave and items that will be kept
 		HashMap<Integer, ItemStack> itemsWithSlot = new HashMap<Integer, ItemStack>(); // Items to be placed in the
@@ -154,7 +145,7 @@ public class PlayerDeathListener implements Listener {
 				final String loreToMatch = com.bencodez.advancedcore.api.messages.PlaceholderUtils
 						.replacePlaceHolder(plugin.getConfigFile().getKeepItemsWithLore(), playerPlaceholders);
 				if (keepItemsWithMatchingLore(item, loreToMatch)) {
-					keepItems.put(idx, item);
+					keepItems.put(idx, item.clone());
 					// plugin.getLogger().info(" Item " + item.getType().name() + " kept due to
 					// matching lore: '" + loreToMatch + "'");
 					return;
@@ -163,7 +154,7 @@ public class PlayerDeathListener implements Listener {
 				// --- Priority 4: Keep NBT Rules ---
 				if (plugin.getNbtConfigManager() != null
 						&& doesItemMatchAnyRule(item, plugin.getNbtConfigManager().getKeepNbtRules())) {
-					keepItems.put(idx, item);
+					keepItems.put(idx, item.clone());
 					// plugin.getLogger().info(" Item " + item.getType().name() + " kept due to
 					// matching NBT 'keep' rule.");
 					return;
@@ -172,7 +163,7 @@ public class PlayerDeathListener implements Listener {
 				// --- Priority 5: Grave NBT Rules ---
 				if (plugin.getNbtConfigManager() != null
 						&& doesItemMatchAnyRule(item, plugin.getNbtConfigManager().getGraveNbtRules())) {
-					itemsWithSlot.put(idx, item);
+					itemsWithSlot.put(idx, item.clone());
 					// plugin.getLogger().info(" Item " + item.getType().name() + " put in grave due
 					// to matching NBT 'grave' rule.");
 					return;
@@ -186,7 +177,7 @@ public class PlayerDeathListener implements Listener {
 				}
 
 				// --- Priority 7: Default behavior (if none of the above rules match) ---
-				itemsWithSlot.put(idx, item);
+				itemsWithSlot.put(idx, item.clone());
 				// plugin.getLogger().info(" Item " + item.getType().name() + " (default) put in
 				// grave.");
 
@@ -206,19 +197,25 @@ public class PlayerDeathListener implements Listener {
 		processItem.accept(-4, inv.getBoots()); // Boots
 		processItem.accept(-5, inv.getItemInOffHand()); // Offhand
 
-		if (!keepItems.isEmpty()) {
-			deathItems.put(event.getEntity().getUniqueId(), keepItems);
+		final Location emptyBlockFinal = emptyBlock;
+		// Resolve configurable state before transferring ownership of native rewards.
+		final Grave grave = new Grave(plugin,
+				new GravesConfig(playerId, entity.getName(), emptyBlockFinal, itemsWithSlot,
+						droppedExp, deathMessage, System.currentTimeMillis(), false, 0, null, null,
+						plugin.getConfigFile().getGraveDisplayTypeEnum().name()));
+
+		if (!plugin.isEnabled() || plugin.getStorageManager() == null || !plugin.getStorageManager().hasInitializedBackend()) {
+			return;
 		}
 
-		final Location emptyBlockFinal = emptyBlock;
-
+		final AtomicBoolean captured = new AtomicBoolean();
+		final AtomicBoolean creationStarted = new AtomicBoolean();
 		plugin.getBukkitScheduler().runTaskLater(plugin, new Runnable() {
 			@Override
 			public void run() {
-				Grave grave = new Grave(plugin,
-						new GravesConfig(entity.getUniqueId(), entity.getName(), emptyBlockFinal, itemsWithSlot,
-								droppedExp, deathMessage, System.currentTimeMillis(), false, 0, null, null,
-								plugin.getConfigFile().getGraveDisplayTypeEnum().name()));
+				if (!captured.get() || !creationStarted.compareAndSet(false, true)) {
+					return;
+				}
 				grave.loadChunk(false);
 
 				grave.createGrave();
@@ -242,6 +239,26 @@ public class PlayerDeathListener implements Listener {
 				plugin.getLogger().info("Grave: " + emptyBlockFinal.toString());
 			}
 		}, 2, emptyBlockFinal);
+
+		// Keep limit work on the death caller before retiring native rewards.
+		if (plugin.numberOfGraves(playerId) >= plugin.getConfigFile().getGraveLimit()) {
+			Grave oldest = plugin.getOldestGrave(playerId);
+			if (oldest != null) {
+				if (plugin.getConfigFile().isDropItemsOnGraveRemoval()) {
+					oldest.dropItemsOnGround(entity);
+				}
+				oldest.removeGrave(GraveRemoveReason.LIMIT_REACHED);
+				entity.sendMessage(MessageAPI.colorize(plugin.getConfigFile().getFormatGraveLimitBreak()));
+			}
+		}
+
+		// Rejected scheduler submission leaves both native rewards and respawn state intact.
+		if (!keepItems.isEmpty()) {
+			deathItems.put(playerId, keepItems);
+		}
+		event.setDroppedExp(0);
+		event.getDrops().clear();
+		captured.set(true);
 
 	}
 

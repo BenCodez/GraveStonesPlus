@@ -15,6 +15,7 @@ public class GraveStorageManager {
 
 	private final GraveStonesPlus plugin;
 	private GraveStorageBackend backend;
+	private volatile boolean initialized;
 	private DataStorageType type = DataStorageType.FLATFILE;
 
 	/**
@@ -30,22 +31,31 @@ public class GraveStorageManager {
 	 * Initialize backend based on config.
 	 */
 	public void init() {
+		initialized = false;
 		type = DataStorageType.parse(plugin.getConfigFile().getData().getString("DataStorage", "FLATFILE"));
 
+		GraveStorageBackend selected;
 		if (type == DataStorageType.MYSQL) {
 			ConfigurationSection dbSection = plugin.getConfigFile().getData().getConfigurationSection("Database");
 			if (dbSection == null) {
 				plugin.getLogger().severe("Database section missing, falling back to FLATFILE");
-				backend = new FlatFileGraveStorageBackend(new GraveLocations(plugin));
+				selected = new FlatFileGraveStorageBackend(new GraveLocations(plugin));
 			} else {
 				String tableName = "gravestones_graves";
-				backend = new MySQLGraveStorageBackend(plugin, tableName, dbSection);
+				selected = new MySQLGraveStorageBackend(plugin, tableName, dbSection);
 			}
 		} else {
-			backend = new FlatFileGraveStorageBackend(new GraveLocations(plugin));
+			selected = new FlatFileGraveStorageBackend(new GraveLocations(plugin));
 		}
 
-		backend.init();
+		selected.init();
+		backend = selected;
+		initialized = true;
+	}
+
+	/** Initialization/close gate only; not a health check or a durable write acknowledgement. */
+	public boolean hasInitializedBackend() {
+		return initialized;
 	}
 
 	/**
@@ -155,8 +165,10 @@ public void updateExistingGrave(GravesConfig grave, boolean broken) {
 	 * Close backend.
 	 */
 	public void close() {
-		if (backend != null) {
-			backend.close();
+		initialized = false;
+		GraveStorageBackend selected = backend;
+		if (selected != null) {
+			selected.close();
 		}
 	}
 }

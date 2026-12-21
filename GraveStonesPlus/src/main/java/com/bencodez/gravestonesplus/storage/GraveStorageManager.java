@@ -227,7 +227,14 @@ public class GraveStorageManager {
 		return backend != null ? backend.loadBrokenGraves() : new ArrayList<GravesConfig>();
 	}
 
-    public record RestorationRecords(List<GravesConfig> active, List<GravesConfig> broken) {}
+    public List<WithheldMarker> withheldMarkers() {
+        return backend instanceof FlatFileGraveStorageBackend flat ? flat.withheldMarkers() : List.of();
+    }
+    public record RestorationRecords(List<GravesConfig> active, List<GravesConfig> broken, List<WithheldMarker> withheld) {
+        public RestorationRecords(List<GravesConfig> active, List<GravesConfig> broken) {
+            this(active, broken, List.of());
+        }
+    }
     /** Keep JDBC on the serial I/O owner and Bukkit decoding/world lookup on the server owner. */
     public java.util.concurrent.CompletableFuture<RestorationRecords> loadMySQLForRestoration() {
         if (!(backend instanceof MySQLGraveStorageBackend sql))
@@ -249,6 +256,7 @@ public class GraveStorageManager {
         }).thenCompose(raw -> {
             var result = new java.util.concurrent.CompletableFuture<RestorationRecords>();
             class Decode implements Runnable {
+                final List<WithheldMarker> withheld = new ArrayList<>();
                 final List<GravesConfig> active = new ArrayList<>(), broken = new ArrayList<>();
                 int audience, cursor;
                 void schedule() {
@@ -263,10 +271,15 @@ public class GraveStorageManager {
                         while (audience < raw.size() && budget > 0) {
                             var rows = raw.get(audience);
                             if (cursor == rows.size()) { audience++; cursor = 0; continue; }
-                            (audience == 0 ? active : broken).add(rows.get(cursor++).get()); budget--;
+                            java.util.function.Supplier<GravesConfig> source = rows.get(cursor++);
+                            GravesConfig decoded = source.get();
+                            if (decoded == null && audience == 0 && source instanceof GravesMySQLTable.DeferredRow row
+                                    && row.marker() != null) withheld.add(row.marker());
+                            if (decoded != null) (audience == 0 ? active : broken).add(decoded);
+                            budget--;
                         }
                         if (audience == raw.size() || audience == 1 && cursor == raw.get(1).size())
-                            result.complete(new RestorationRecords(List.copyOf(active), List.copyOf(broken)));
+                            result.complete(new RestorationRecords(List.copyOf(active), List.copyOf(broken), List.copyOf(withheld)));
                         else schedule();
                     } catch (Throwable failure) { result.completeExceptionally(failure); }
                 }
@@ -310,6 +323,10 @@ public class GraveStorageManager {
             enqueue(() -> backend.saveGraves(safe));
 		}
 	}
+
+    public boolean conflictsWithActive(GravesConfig target) {
+        return backend instanceof FlatFileGraveStorageBackend flat && flat.conflictsWithActive(target);
+    }
 
 	/**
 	 * @return true if using MySQL backend

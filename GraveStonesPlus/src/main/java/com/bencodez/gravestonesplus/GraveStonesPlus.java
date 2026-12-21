@@ -201,6 +201,9 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 		}
 
         if (storageManager.isMySQL()) return grave.recreateAsync(actor, createMarker);
+        if (grave.getGravesConfig().hasUnreadableItems() || containsByKey(graves, grave)
+                || storageManager.conflictsWithActive(grave.getGravesConfig()))
+            return java.util.concurrent.CompletableFuture.completedFuture(false);
         var completion = grave.recreateAsync(actor, createMarker).thenCompose(restored -> {
         if (!restored) return java.util.concurrent.CompletableFuture.completedFuture(false);
 		if (!containsByKey(graves, grave)) {

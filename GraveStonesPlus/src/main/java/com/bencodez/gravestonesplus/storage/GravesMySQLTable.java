@@ -507,7 +507,7 @@ public class GravesMySQLTable extends AbstractSqlTable {
 	 */
     /** Legacy synchronous API: caller owns Bukkit materialization, never use on the I/O worker. */
     public List<GravesConfig> loadAll(boolean broken) {
-        try { return new ArrayList<>(loadDeferred(broken).stream().map(java.util.function.Supplier::get).toList()); }
+        try { return new ArrayList<>(loadDeferred(broken).stream().map(java.util.function.Supplier::get).filter(java.util.Objects::nonNull).toList()); }
         catch (java.util.concurrent.CompletionException failure) {
             if (failure.getCause() instanceof SQLException sql) { debug(sql); return new ArrayList<>(); }
             throw failure;
@@ -535,14 +535,26 @@ public class GravesMySQLTable extends AbstractSqlTable {
             // An incomplete read is unknown, not a successful empty restoration.
             throw new java.util.concurrent.CompletionException(failure);
         }
-        return rows.stream().<java.util.function.Supplier<GravesConfig>>map(row -> () -> {
+        return rows.stream().<java.util.function.Supplier<GravesConfig>>map(row -> new DeferredRow(
+                broken || row.destroyed() ? null : new WithheldMarker(row.player(), row.time(), row.world(),
+                        row.x(), row.y(), row.z(), GravesConfig.normalizeDisplayType(row.type(), row.display())), () -> {
             World world = Bukkit.getWorld(row.world());
+            HashMap<Integer, ItemStack> items;
+            try { items = decodeItemsSafe(row.items()); }
+            catch (java.io.UncheckedIOException | IllegalArgumentException | ClassCastException damaged) {
+                if (plugin != null) plugin.getLogger().warning("Unreadable SQL grave inventory withheld. Original row retained.");
+                return null;
+            }
             GravesConfig record = new GravesConfig(row.player(), safeString(row.name()),
-                    new Location(world, row.x(), row.y(), row.z()), decodeItemsSafe(row.items()),
+                    new Location(world, row.x(), row.y(), row.z()), items,
                     row.exp(), safeString(row.death()), row.time(), row.destroyed(), row.destroyedTime(),
                     row.display(), row.interact(), row.type());
             record.setWorldId(row.world()); return record;
-        }).toList();
+        })).toList();
+    }
+    record DeferredRow(WithheldMarker marker, java.util.function.Supplier<GravesConfig> decode)
+            implements java.util.function.Supplier<GravesConfig> {
+        @Override public GravesConfig get() { return decode.get(); }
     }
     private record StoredGrave(UUID player, UUID world, int x, int y, int z, String items, String name,
             String death, long time, int exp, boolean destroyed, long destroyedTime,
@@ -584,9 +596,10 @@ public class GravesMySQLTable extends AbstractSqlTable {
 
 	private static HashMap<Integer, ItemStack> decodeItemsSafe(String encoded) {
 		try {
+			if (encoded == null || encoded.isBlank()) throw new IOException("Missing SQL inventory");
 			return InventorySerializer.decode(encoded);
 		} catch (IOException e) {
-			return new HashMap<Integer, ItemStack>();
+			throw new java.io.UncheckedIOException("Unreadable SQL grave inventory", e);
 		}
 	}
 }

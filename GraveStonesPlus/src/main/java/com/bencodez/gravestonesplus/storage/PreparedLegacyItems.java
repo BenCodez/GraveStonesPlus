@@ -16,6 +16,13 @@ final class PreparedLegacyItems {
         return Collections.unmodifiableMap(captured);
     }
 
+    static Map<String, Object> captureRecord(Map<String, Object> source) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        Set<Object> visiting = Collections.newSetFromMap(new IdentityHashMap<>());
+        source.forEach((key, value) -> result.put(key, detach(value, visiting, 0)));
+        return Collections.unmodifiableMap(result);
+    }
+
     private static Object detach(Object value, Set<Object> visiting, int depth) {
         if (value == null || value instanceof String || value instanceof Boolean || value instanceof Character
                 || value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long
@@ -34,6 +41,11 @@ final class PreparedLegacyItems {
                 Map<Object, Object> result = new LinkedHashMap<>();
                 map.forEach((key, item) -> result.put(detach(key, visiting, depth + 1), detach(item, visiting, depth + 1)));
                 return Collections.unmodifiableMap(result);
+            }
+            if (value instanceof Set<?> set) {
+                Set<Object> result = new LinkedHashSet<>();
+                for (Object item : set) result.add(detach(item, visiting, depth + 1));
+                return Collections.unmodifiableSet(result);
             }
             if (value instanceof Collection<?> collection) {
                 List<Object> result = new ArrayList<>(collection.size());

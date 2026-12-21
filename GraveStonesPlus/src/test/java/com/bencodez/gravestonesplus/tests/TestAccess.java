@@ -60,6 +60,9 @@ public final class TestAccess {
     public static void write(GravesMySQLTable table, String method, GravesConfig record, boolean broken) {
         invoke("storage.GravesMySQLTable", table, method, new Class<?>[]{GravesConfig.class, boolean.class}, record, broken);
     }
+    public static java.util.List<?> withheld(Object backend) {
+        return (java.util.List<?>) invoke("storage.FlatFileGraveStorageBackend", backend, "withheldMarkers", new Class<?>[0]);
+    }
     public static void deferred(Object source, boolean broken) {
         invoke(source instanceof GravesMySQLTable ? "storage.GravesMySQLTable" : "storage.MySQLGraveStorageBackend",
                 source, "loadDeferred", new Class<?>[]{boolean.class}, broken);

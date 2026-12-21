@@ -432,6 +432,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 		plugin = this;
 		configFile = new Config(this);
 		configFile.reloadData();
+        reportSettings(configFile);
 		nbtConfigManager = new NBTConfigManager(this);
 		updateAdvancedCoreHook();
 	}
@@ -479,6 +480,11 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
         reloadAsync();
     }
 
+    private void reportSettings(Config config) {
+        java.util.List<String> issues = com.bencodez.gravestonesplus.graves.DeathPolicy.validate(config.getData());
+        if (!issues.isEmpty()) getLogger().warning("Check these configuration keys: " + issues.stream().limit(20).toList());
+    }
+
     /**
      * Reloads the files off-thread and completes after the Bukkit owner has
      * published the new configuration. The legacy void method initiates this
@@ -520,6 +526,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
                         boolean published = false;
                         try {
                             Config preparedConfig = Config.prepare(this, parseReloadFile(loaded.config()));
+                            reportSettings(preparedConfig);
                             GraveLocations preparedGraves = GraveLocations.prepare(this, parseReloadFile(loaded.graves()));
                             NBTConfigManager preparedNbt = NBTConfigManager.prepare(this,
                                     parseReloadFile(loaded.nbt()), preparedConfig.getKeepItemsWithLore());

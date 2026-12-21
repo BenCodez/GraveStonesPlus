@@ -22,6 +22,11 @@ import lombok.Setter;
  */
 public class GravesConfig implements ConfigurationSerializable {
 
+    // Admission snapshot only. Reloading a saved grave must never trigger another eviction.
+    private transient Integer creationLimit;
+    public void setCreationLimit(int value) { creationLimit = value; }
+    public int creationLimit(int fallback) { return creationLimit == null ? fallback : creationLimit; }
+
 	@Getter
 	private HashMap<Integer, ItemStack> items;
 

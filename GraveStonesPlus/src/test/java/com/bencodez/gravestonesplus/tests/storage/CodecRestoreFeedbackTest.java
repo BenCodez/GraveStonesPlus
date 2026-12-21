@@ -26,8 +26,18 @@ class CodecRestoreFeedbackTest {
             var plugin=mock(GraveStonesPlus.class,RETURNS_DEEP_STUBS);when(plugin.getConfigFile().getGraveDisplayTypeEnum()).thenReturn(GraveDisplayType.CHEST);
             var storage=new GraveStorageManager(plugin);field(storage,"backend",new FlatFileGraveStorageBackend(locations));field(plugin,"storageManager",storage);
             var grave=spy(new Grave(plugin,b));doNothing().when(grave).createGrave();field(plugin,"graves",new ArrayList<Grave>());field(plugin,"brokenGraves",new ArrayList<>(List.of(grave)));
-            doCallRealMethod().when(plugin).recreateBrokenGrave(grave);doCallRealMethod().when(plugin).tryRecreateBrokenGrave(grave);
-            var actor=mock(org.bukkit.entity.Player.class);var click=mock(ClickEvent.class);when(click.getClick()).thenReturn(ClickType.SHIFT_RIGHT);when(click.getWhoClicked()).thenReturn(actor);
+            var actor=mock(org.bukkit.entity.Player.class);var click=mock(ClickEvent.class);
+            when(click.getClick()).thenReturn(ClickType.SHIFT_RIGHT);when(click.getPlayer()).thenReturn(actor);
+            when(actor.isOnline()).thenReturn(true);when(actor.hasPermission("GraveStonesPlus.Admin")).thenReturn(true);
+            when(plugin.isEnabled()).thenReturn(true);
+            var scheduler=plugin.getBukkitScheduler();
+            doAnswer(call->{((Runnable)call.getArgument(1)).run();return null;}).when(scheduler).runTask(eq(plugin),any(Runnable.class),eq(actor));
+            doCallRealMethod().when(plugin).recreateBrokenGrave(grave,actor);
+            doCallRealMethod().when(plugin).recreateBrokenGrave(grave,actor,true);
+            doAnswer(call->{grave.createGrave();b.setDestroyed(false);return java.util.concurrent.CompletableFuture.completedFuture(true);})
+                    .when(grave).recreateAsync(actor,true);
+            var manager=spy(storage);field(plugin,"storageManager",manager);
+            doReturn(java.util.concurrent.CompletableFuture.completedFuture(true)).when(manager).saveSnapshotFromObjects(any(),any());
             var button=grave.getGUIItemBroken();button.onClick(click);
             if(collision) {
                 verify(actor,never()).sendMessage(argThat((String text)->text.contains("Grave readded")));

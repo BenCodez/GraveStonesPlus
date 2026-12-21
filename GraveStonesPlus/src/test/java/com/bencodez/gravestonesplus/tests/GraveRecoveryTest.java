@@ -54,8 +54,9 @@ class GraveRecoveryTest {
             GraveStonesPlus plugin = mock(GraveStonesPlus.class, RETURNS_DEEP_STUBS);
             Grave grave = new Grave(plugin, record);
             var items = record.getItems();
+            when(plugin.getGraveRestoration().hasPending(anyString())).thenReturn(true);
             assertTrue(grave.recoverMissingMarker(), material.name());
-            verify(plugin.getBukkitScheduler()).runTask(eq(plugin), any(Runnable.class), eq(record.getLocation()));
+            verify(plugin.getGraveRestoration()).retry();
             assertSame(record, grave.getGravesConfig());
             assertSame(items, record.getItems());
             assertEquals(42, record.getExp());
@@ -89,20 +90,43 @@ class GraveRecoveryTest {
         verify(grave, never()).createGrave();
     }
 
+    private void enableRecreation(GraveStonesPlus plugin, Grave grave, GraveStorageManager storage) throws Exception {
+        when(plugin.isEnabled()).thenReturn(true);
+        when(plugin.getStorageManager()).thenReturn(storage);
+        setField(plugin, "storageManager", storage);
+        setField(plugin, "graves", new ArrayList<Grave>());
+        setField(plugin, "brokenGraves", new ArrayList<Grave>());
+        when(storage.saveSnapshotFromObjects(any(), any())).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(true));
+        when(plugin.getGraveClaimLedger().canRecreate(anyString())).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(true));
+        when(plugin.getTrustedGraveAccessStore().revokeForGraveAsync(anyString())).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(true));
+        doCallRealMethod().when(plugin).recreateBrokenGrave(grave, null, true);
+        doNothing().when(grave).loadChunk(false);
+        doNothing().when(grave).loadBlockMeta(any());
+        doNothing().when(grave).createHologram();
+        doAnswer(call -> {
+            ((java.util.function.Consumer<?>) call.getArgument(1)).accept(null);
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
+        }).when(plugin.getBukkitScheduler().getFoliaLib().getImpl()).runAtLocation(any(Location.class), any());
+        doAnswer(call -> {
+            ((Runnable) call.getArgument(1)).run();
+            return null;
+        }).when(plugin.getBukkitScheduler()).runTask(eq(plugin), any(Runnable.class), any(Location.class));
+    }
+
     @Test
-    void explicitRecreationClearsRemovalAndDestroyedState() {
+    void explicitRecreationClearsRemovalAndDestroyedState() throws Exception {
         GraveStonesPlus plugin = mock(GraveStonesPlus.class, RETURNS_DEEP_STUBS);
         GravesConfig record = record(true, "CHEST", mock(Block.class));
         Grave grave = spy(new Grave(plugin, record));
         grave.setLastClick(987L);
-        doNothing().when(grave).createGrave();
+        enableRecreation(plugin, grave, mock(GraveStorageManager.class));
         grave.createBrokenGrave();
         assertFalse(grave.isRemove());
         assertFalse(record.isDestroyed());
         assertEquals(0, record.getDestroyedTime());
         assertEquals(0, grave.getLastClick());
         assertEquals(42, record.getExp());
-        verify(grave).createGrave();
+        verify(record.getLocation().getBlock()).setType(Material.CHEST);
     }
 
     @Test
@@ -111,7 +135,7 @@ class GraveRecoveryTest {
         GraveStorageManager storage = mock(GraveStorageManager.class);
         GravesConfig record = record(true, "CHEST", mock(Block.class));
         Grave grave = spy(new Grave(plugin, record));
-        doNothing().when(grave).createGrave();
+        enableRecreation(plugin, grave, storage);
         ArrayList<Grave> active = new ArrayList<>();
         ArrayList<Grave> broken = new ArrayList<>();
         broken.add(grave);
@@ -126,8 +150,8 @@ class GraveRecoveryTest {
         assertTrue(broken.isEmpty());
         assertFalse(grave.isRemove());
         verify(grave, times(1)).createBrokenGrave();
-        verify(storage, times(1)).saveGravesFromObjects(active);
-        verify(storage, times(1)).saveBrokenGravesFromObjects(broken);
+        verify(storage, times(1)).saveSnapshotFromObjects(active, broken);
+        verify(record.getLocation().getBlock(), times(1)).setType(Material.CHEST);
     }
 
     @Test
@@ -141,7 +165,7 @@ class GraveRecoveryTest {
                 MockedConstruction<ItemBuilder> builders = mockConstruction(ItemBuilder.class, (mock, context) -> {
                     assertEquals(Material.CHEST, context.arguments().getFirst());
                 })) {
-            var method = Grave.class.getDeclaredMethod("getGUIIcon");
+            var method = Grave.class.getDeclaredMethod("recoveryMenuIcon");
             method.setAccessible(true);
             Object icon = method.invoke(grave);
             assertSame(builders.constructed().getFirst(), icon);
@@ -195,6 +219,10 @@ class GraveRecoveryTest {
         when(block.getType()).thenReturn(Material.WATER);
         GravesConfig record = record(false, "CHEST", block);
         Grave grave = new Grave(plugin, record);
+        when(plugin.isEnabled()).thenReturn(true);
+        when(plugin.getGraveRestoration().hasPending(anyString())).thenReturn(true);
+        when(record.getLocation().getWorld().isChunkLoaded(0, 0)).thenReturn(true);
+        grave.repairMissingMarkerAsync();
         assertTrue(grave.recoverMissingMarker());
         ArgumentCaptor<Runnable> callback = ArgumentCaptor.forClass(Runnable.class);
         verify(plugin.getBukkitScheduler()).runTask(eq(plugin), callback.capture(), eq(record.getLocation()));

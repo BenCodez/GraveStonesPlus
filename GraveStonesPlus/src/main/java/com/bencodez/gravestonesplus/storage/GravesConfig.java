@@ -23,28 +23,88 @@ import lombok.Setter;
 public class GravesConfig implements ConfigurationSerializable {
 
     private HashMap<Integer, ItemStack> items;
-    // An unreadable record stays serializable in its original representation but cannot pay rewards.
     private transient Map<String, Object> unreadableRecord;
     private transient Map<String, Object> originalRecord;
-    private transient UUID capturedWorldId;
 
-    public boolean hasUnreadableItems() { return unreadableRecord != null; }
-    private void requireReadableItems() {
-        if (hasUnreadableItems()) throw new IllegalStateException("Grave inventory is unavailable; original record retained");
-    }
-    public HashMap<Integer, ItemStack> getItems() { requireReadableItems(); return items; }
-    public int getExp() { requireReadableItems(); return exp; }
     Object storedIdentityKey() {
-        return java.util.Arrays.asList(uuid, capturedWorldId,
+        return java.util.Arrays.asList(uuid, worldId,
                 location == null ? null : location.getBlockX(),
                 location == null ? null : location.getBlockY(),
                 location == null ? null : location.getBlockZ(), time);
+    }
+    public boolean hasUnreadableItems() { return unreadableRecord != null; }
+    private void requireReadableItems() {
+        if (hasUnreadableItems()) throw new IllegalStateException("Grave inventory unavailable");
+    }
+    public HashMap<Integer, ItemStack> getItems() { requireReadableItems(); return items; }
+    public int getExp() { requireReadableItems(); return exp; }
+    private static Map<String, Object> copyRecord(Map<String, Object> source) {
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        source.forEach((key, value) -> result.put(key, copyValue(value))); return result;
+    }
+    private static Object copyValue(Object value) {
+        if (value instanceof Map<?, ?> values) {
+            Map<Object, Object> result = new java.util.LinkedHashMap<>();
+            values.forEach((key, entry) -> result.put(key, copyValue(entry))); return result;
+        }
+        if (value instanceof java.util.Set<?> values) {
+            java.util.Set<Object> result = new java.util.LinkedHashSet<>(); values.forEach(entry -> result.add(copyValue(entry))); return result;
+        }
+        if (value instanceof java.util.List<?> values) return values.stream().map(GravesConfig::copyValue).toList();
+        if (value instanceof ItemStack item) return item.clone();
+        return value;
+    }
+
+
+    // Set only on detached owner-prepared storage snapshots. Never serialized as a new field.
+    private transient String preparedItems;
+    private transient RuntimeException preparationFailure;
+    private transient RuntimeException binaryPreparationFailure;
+    private transient Map<Integer, Object> preparedLegacyItems;
+
+    void prepareItemsForStorage() {
+        requireReadableItems();
+        try { preparedItems = InventorySerializer.encode(items); }
+        catch (IOException failure) {
+            binaryPreparationFailure = new java.io.UncheckedIOException("Could not prepare grave items", failure);
+            try { preparedLegacyItems = PreparedLegacyItems.capture(items); }
+            catch (RuntimeException legacyFailure) {
+                binaryPreparationFailure.addSuppressed(legacyFailure); preparationFailure = binaryPreparationFailure;
+            }
+        }
+        catch (RuntimeException failure) { preparationFailure = failure; }
+    }
+
+    /** Journal replay supplies the previously owner-encoded bytes; never decode items on the SQL worker. */
+    void acceptPreparedSqlItems(String encoded) { preparedItems = java.util.Objects.requireNonNull(encoded); }
+
+    String encodedItemsForStorage() {
+        requireReadableItems();
+        if (binaryPreparationFailure != null) throw binaryPreparationFailure;
+        if (preparationFailure != null) throw preparationFailure;
+        if (preparedItems != null) return preparedItems;
+        // Compatibility for direct owner-context users of the legacy backend API.
+        try { return InventorySerializer.encode(items); }
+        catch (IOException failure) { throw new java.io.UncheckedIOException("Could not encode grave items", failure); }
+    }
+
+    Map<String, Object> preparedRecordForStorage() {
+        if (preparationFailure != null) throw preparationFailure;
+        if (preparedItems == null && preparedLegacyItems == null) throw new IllegalStateException("Grave items were not owner-prepared");
+        Map<String, Object> record = new java.util.LinkedHashMap<>(serialize());
+        record.put("==", GravesConfig.class.getName());
+        return record;
     }
 
 	private int exp;
 
 	@Getter
 	private Location location;
+
+    /** Original UUID remains serializable while the world is unavailable. */
+    @Getter
+    @Setter
+    private UUID worldId;
 
 	@Getter
 	private UUID uuid;
@@ -60,11 +120,11 @@ public class GravesConfig implements ConfigurationSerializable {
 
 	@Getter
 	@Setter
-	private boolean destroyed;
+	private volatile boolean destroyed;
 
 	@Getter
 	@Setter
-	private long destroyedTime;
+	private volatile long destroyedTime;
 
 	@Getter
 	@Setter
@@ -103,7 +163,7 @@ public class GravesConfig implements ConfigurationSerializable {
 			String graveDisplayType) {
 		this.uuid = uuid;
 		this.location = loc;
-        this.capturedWorldId = loc != null && loc.getWorld() != null ? loc.getWorld().getUID() : null;
+        this.worldId = loc != null && loc.getWorld() != null ? loc.getWorld().getUID() : null;
 		this.items = items != null ? items : new HashMap<Integer, ItemStack>();
 		this.exp = exp;
 		this.playerName = playerName;
@@ -116,7 +176,24 @@ public class GravesConfig implements ConfigurationSerializable {
 		this.graveDisplayType = normalizeDisplayType(graveDisplayType, displayUUID);
 	}
 
-    private Map<String, Object> metadataForStorage() {
+    /** Project detached input fields or the prepared snapshot without decoding any items. */
+    Map<String, Object> originalRepresentation() {
+        Map<String, Object> result = originalRecord != null
+                ? copyRecord(originalRecord) : serialize();
+        if (!hasUnreadableItems() && originalRecord != null
+                && (destroyed != Boolean.parseBoolean(String.valueOf(originalRecord.get("Destroyed")))
+                    || destroyedTime != NumberConversions.toLong(originalRecord.get("DestroyedTime")))) {
+            // Preserve reward bytes, but never project an acknowledged live removal back to its old active state.
+            result.put("Destroyed", destroyed); result.put("DestroyedTime", destroyedTime);
+        }
+        result.putIfAbsent("==", GravesConfig.class.getName());
+        return result;
+    }
+
+	@Override
+	public Map<String, Object> serialize() {
+        if (hasUnreadableItems()) return copyRecord(unreadableRecord);
+        if (preparationFailure != null) throw preparationFailure;
 		Map<String, Object> serialized = new HashMap<String, Object>();
 
 		serialized.put("DeathMessage", deathMessage);
@@ -131,7 +208,7 @@ public class GravesConfig implements ConfigurationSerializable {
 		}
 
 		serialized.put("PlayerName", playerName);
-		serialized.put("World", location.getWorld().getUID().toString());
+		serialized.put("World", worldId.toString());
 		serialized.put("X", location.getBlockX());
 		serialized.put("Y", location.getBlockY());
 		serialized.put("Z", location.getBlockZ());
@@ -141,47 +218,14 @@ public class GravesConfig implements ConfigurationSerializable {
 
 		// New: store the display type used for this grave
 		serialized.put("GraveDisplayType", graveDisplayType);
-        return serialized;
-    }
-    private static Map<String, Object> copyRecord(Map<String, Object> source) {
-        Map<String, Object> result = new java.util.LinkedHashMap<>();
-        source.forEach((key, value) -> result.put(key, copyValue(value))); return result;
-    }
-    private static Object copyValue(Object value) {
-        if (value instanceof Map<?, ?> values) {
-            Map<Object, Object> result = new java.util.LinkedHashMap<>();
-            values.forEach((key, entry) -> result.put(key, copyValue(entry))); return result;
-        }
-        if (value instanceof java.util.Set<?> values) {
-            java.util.Set<Object> result = new java.util.LinkedHashSet<>(); values.forEach(entry -> result.add(copyValue(entry))); return result;
-        }
-        if (value instanceof java.util.List<?> values) return values.stream().map(GravesConfig::copyValue).toList();
-        if (value instanceof ItemStack item) return item.clone();
-        return value;
-    }
-    /** Owner-only original document projection: never run a positional inventory writer. */
-    Map<String, Object> originalRepresentation() {
-        Map<String, Object> result = originalRecord != null
-                ? copyRecord(originalRecord) : metadataForStorage();
-        if (originalRecord == null) result.put("Items", items);
-        if (!hasUnreadableItems() && originalRecord != null
-                && (destroyed != Boolean.parseBoolean(String.valueOf(originalRecord.get("Destroyed")))
-                    || destroyedTime != NumberConversions.toLong(originalRecord.get("DestroyedTime")))) {
-            // Preserve reward bytes, but never project an acknowledged live removal back to its old active state.
-            result.put("Destroyed", destroyed); result.put("DestroyedTime", destroyedTime);
-        }
-        result.putIfAbsent("==", GravesConfig.class.getName());
-        return result;
-    }
 
-	@Override
-	public Map<String, Object> serialize() {
-        if (unreadableRecord != null) return copyRecord(unreadableRecord);
-        Map<String, Object> serialized = metadataForStorage();
-
-		// New primary format
+		// Prepared fallback contains no Bukkit objects; disk workers only emit plain YAML values.
+        if (preparedLegacyItems != null) {
+            serialized.put("Items", preparedLegacyItems); return serialized;
+        }
+        // New primary format
 		try {
-			serialized.put("ItemsEncoded", InventorySerializer.encode(items));
+			serialized.put("ItemsEncoded", preparedItems != null ? preparedItems : InventorySerializer.encode(items));
 		} catch (IOException e) {
 			// Fallback: if encoding fails, write legacy format so data is not lost
 			serialized.put("Items", items);
@@ -190,6 +234,7 @@ public class GravesConfig implements ConfigurationSerializable {
 		return serialized;
 	}
 
+	@SuppressWarnings("unchecked")
 	public static GravesConfig deserialize(Map<String, Object> deserialize) {
 		Object displayObj = deserialize.get("DisplayUUID");
 		String displayStr = displayObj != null ? displayObj.toString() : null;
@@ -225,9 +270,9 @@ public class GravesConfig implements ConfigurationSerializable {
 
 		HashMap<Integer, ItemStack> items = new HashMap<Integer, ItemStack>();
 
-        boolean unreadable = false;
+		boolean unreadable = false;
         Object encodedObj = deserialize.get("ItemsEncoded");
-        if (encodedObj != null && !encodedObj.toString().isEmpty()) {
+        if (encodedObj != null) {
             try { items = InventorySerializer.decode(encodedObj.toString()); }
             catch (IOException | RuntimeException failure) { unreadable = true; }
         }
@@ -250,11 +295,10 @@ public class GravesConfig implements ConfigurationSerializable {
         }
 
         GravesConfig record = new GravesConfig(uuid, playerName, loc, items, exp, deathMessage, time, destroyed, destroyedTime,
-				displayUUID, interactUUID, normalizeDisplayType(displayTypeStr, displayUUID));
-        record.capturedWorldId = worldId;
-        record.originalRecord = copyRecord(deserialize);
-        if (unreadable) record.unreadableRecord = record.originalRecord;
-        return record;
+                displayUUID, interactUUID, normalizeDisplayType(displayTypeStr, displayUUID));
+        record.originalRecord = PreparedLegacyItems.captureRecord(deserialize);
+        if (unreadable) record.unreadableRecord = copyRecord(deserialize);
+        record.setWorldId(worldId); return record;
 	}
 
 	/**

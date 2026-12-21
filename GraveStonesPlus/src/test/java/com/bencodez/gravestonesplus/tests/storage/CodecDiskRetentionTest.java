@@ -43,13 +43,77 @@ class CodecDiskRetentionTest {
             assertEquals(1,restarted.getList(opposite).size());
         }
     }
+    @Test void workerDoesNotReencodeHealthyOppositeSection() throws Exception {
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            var fixture = new CodecRecordFixture();
+            fixture.availableWorld(bukkit);
+            var record = GravesConfig.deserialize(fixture.record(fixture.frame(0)));
+            var data = new YamlConfiguration();
+            data.set("brokengraves", List.of(record));
+            var locations = mock(GraveLocations.class, CALLS_REAL_METHODS);
+            doReturn(data).when(locations).getData();
+            doAnswer(call -> {
+                data.set(call.getArgument(0), call.getArgument(1));
+                data.saveToString();
+                return null;
+            }).when(locations).setValue(anyString(), any());
+            try (var codec = mockStatic(InventorySerializer.class)) {
+                locations.setGrave(List.of());
+                assertEquals(List.of(record), locations.loadBrokenGraves());
+                locations.setBrokenGrave(List.of());
+                assertTrue(locations.loadBrokenGraves().isEmpty());
+                codec.verifyNoInteractions();
+            }
+        }
+    }
+
+    @Test void workerPreservesHeldCompanionWithoutDecodingOrReencoding() throws Exception {
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            var fixture = new CodecRecordFixture();
+            fixture.availableWorld(bukkit);
+            ConfigurationSerialization.registerClass(GravesConfig.class);
+            var valid = fixture.record(fixture.frame(0));
+            var damaged = fixture.record(fixture.frame(2));
+            var data = new YamlConfiguration();
+            data.set("graves", List.of(GravesConfig.deserialize(valid)));
+            data.set("brokengraves", List.of(GravesConfig.deserialize(damaged)));
+            Path file = directory.resolve("held.yml");
+            var locations = mock(GraveLocations.class, CALLS_REAL_METHODS);
+            doReturn(data).when(locations).getData();
+            doReturn(file.toFile()).when(locations).getdFile();
+            doAnswer(call -> {
+                data.set(call.getArgument(0), call.getArgument(1));
+                data.save(file.toFile());
+                return null;
+            }).when(locations).setValue(anyString(), any());
+            bukkit.clearInvocations();
+            try (var codec = mockStatic(InventorySerializer.class)) {
+                locations.saveSnapshot(List.of(), List.of());
+                locations.setGrave(List.of());
+                locations.setBrokenGrave(List.of());
+                codec.verifyNoInteractions();
+                bukkit.verify(() -> Bukkit.getWorld(any(UUID.class)), never());
+            }
+            String document = Files.readString(file);
+            assertEquals(2, document.split("extension: preserved", -1).length - 1);
+            var restarted = new YamlConfiguration();
+            restarted.load(file.toFile());
+            for (String key : List.of("graves", "brokengraves")) {
+                assertEquals(1, restarted.getList(key).size());
+                assertInstanceOf(GravesConfig.class, restarted.getList(key).getFirst());
+                assertEquals(key.equals("graves") ? valid.get("ItemsEncoded") : damaged.get("ItemsEncoded"),
+                        ((Map<?, ?>) data.getList(key).getFirst()).get("ItemsEncoded"));
+            }
+        }
+    }
+
     @Test void realReloadWaitsForActualSynchronousDocumentPublicationNotItsDispatch()throws Exception {
         try(var bukkit=mockStatic(Bukkit.class)) {
             var fixture=new CodecRecordFixture();fixture.availableWorld(bukkit);ConfigurationSerialization.registerClass(GravesConfig.class);
             var bad=fixture.record(fixture.frame(3));var healthyMap=fixture.record(fixture.frame(0));healthyMap.put("Time",456L);
             var healthy=GravesConfig.deserialize(healthyMap);var data=new YamlConfiguration();data.set("graves",List.of(GravesConfig.deserialize(bad),healthy));data.set("brokengraves",List.of());
             data.save(directory.resolve("Graves.yml").toFile());
-            var plugin=mock(com.bencodez.gravestonesplus.GraveStonesPlus.class,RETURNS_DEEP_STUBS);when(plugin.getDataFolder()).thenReturn(directory.toFile());
+            var plugin=mock(com.bencodez.gravestonesplus.GraveStonesPlus.class,RETURNS_DEEP_STUBS);when(plugin.getDataFolder()).thenReturn(directory.toFile());when(plugin.getFeatureIO()).thenReturn(null);
             var locations=spy(new GraveLocations(plugin));var entered=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
             doAnswer(call->{entered.countDown();assertTrue(release.await(3,java.util.concurrent.TimeUnit.SECONDS));call.callRealMethod();return null;}).when(locations).saveData();
             var executor=java.util.concurrent.Executors.newFixedThreadPool(2);

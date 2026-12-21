@@ -10,7 +10,6 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -76,19 +75,22 @@ public final class LiveProbe extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.MONITOR) public void captured(PlayerDeathEvent event) {
         if (event.getDroppedExp() != 0 || !event.getDrops().isEmpty()) getLogger().severe("PROBE_FAILED native drops");
         getLogger().info("PROBE_ACTION respawn");
-    }
-
-    @EventHandler public void respawn(PlayerRespawnEvent event) {
-        if (!scenario.endsWith("-death")) {
-            getLogger().severe("PROBE_FAILED unexpected respawn");
-            return;
-        }
-        Player player = event.getPlayer();
-        later(player, 6, () -> {
-            checkRecord(player);
-            require(player.getInventory().isEmpty(), "items duplicated on respawn");
-            pass();
-        });
+        // Folia may replace the player handle during respawn. Resolve the live handle
+        // after the transition, then read the inventory only on that entity's owner.
+        java.util.UUID id = event.getEntity().getUniqueId();
+        plugin.getBukkitScheduler().runTaskLater(this, () -> {
+            Player player = getServer().getPlayer(id);
+            if (player == null) {
+                getLogger().severe("PROBE_FAILED player missing after death");
+                return;
+            }
+            later(player, 1, () -> {
+                require(scenario.endsWith("-death") && !player.isDead() && player.getHealth() > 0, "respawn failed");
+                checkRecord(player);
+                require(player.getInventory().isEmpty(), "items duplicated on respawn");
+                pass();
+            });
+        }, 5L, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     @EventHandler public void claim(GraveClaimEvent event) {

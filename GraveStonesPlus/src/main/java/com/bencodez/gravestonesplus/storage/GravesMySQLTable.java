@@ -386,7 +386,7 @@ public class GravesMySQLTable extends AbstractSqlTable {
 		try {
 			return InventorySerializer.encode(items);
 		} catch (IOException e) {
-			return "";
+			throw new java.io.UncheckedIOException("Refusing to overwrite grave inventory", e);
 		}
 	}
 

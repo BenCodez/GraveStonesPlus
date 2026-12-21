@@ -30,7 +30,7 @@ public class GraveLocations extends YMLFile {
 
 	public void setGraves(List<Grave> graves) {
 		ArrayList<GravesConfig> gravesConfig = new ArrayList<GravesConfig>();
-		for (Grave grave : graves) {
+		for (Grave grave : new java.util.ArrayList<>(graves)) {
 			gravesConfig.add(grave.getGravesConfig());
 		}
 		setGrave(gravesConfig);
@@ -46,7 +46,7 @@ public class GraveLocations extends YMLFile {
 
 	public void setBrokenGraves(List<Grave> brokenGraves) {
 		ArrayList<GravesConfig> gravesConfig = new ArrayList<GravesConfig>();
-		for (Grave grave : brokenGraves) {
+		for (Grave grave : new java.util.ArrayList<>(brokenGraves)) {
 			gravesConfig.add(grave.getGravesConfig());
 		}
 		setBrokenGrave(gravesConfig);

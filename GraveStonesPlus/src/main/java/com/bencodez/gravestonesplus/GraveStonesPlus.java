@@ -147,6 +147,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
             // A different live copy with this identity owns its marker and payload.
             if (containsByKey(graves, grave)) return false;
             grave.createBrokenGrave();
+            if (grave.isRemove() || grave.getGravesConfig().isDestroyed()) return false;
             graves.add(grave);
             removeFromListByKey(brokenGraves, grave);
             admitted.set(true);
@@ -172,7 +173,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 			return false;
 		}
 		String key = buildGraveKey(grave);
-		for (Grave g : list) {
+		for (Grave g : new ArrayList<>(list)) {
 			if (g != null && g.getGravesConfig() != null && key.equals(buildGraveKey(g))) {
 				return true;
 			}
@@ -187,12 +188,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 			return;
 		}
 		String key = buildGraveKey(grave);
-		for (int i = list.size() - 1; i >= 0; i--) {
-			Grave g = list.get(i);
-			if (g != null && g.getGravesConfig() != null && key.equals(buildGraveKey(g))) {
-				list.remove(i);
-			}
-		}
+		list.removeIf(g -> g != null && g.getGravesConfig() != null && key.equals(buildGraveKey(g)));
 	}
 
 	public void callEventSync(final Event event) {
@@ -231,13 +227,8 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 				if (gravesbroken1 != null) {
 					for (GravesConfig gr : gravesbroken1) {
 						Grave grave = new Grave(plugin, gr);
-						try {
-							grave.loadChunk(false);
-						} catch (Exception e) {
-							e.printStackTrace();
-						}
-						grave.removeHologramsAround();
-						if (gr.isDestroyed()) {
+                        plugin.getBukkitScheduler().runTask(plugin, grave::removeHologramsAround, gr.getLocation());
+                        if (gr.isDestroyed()) {
 							if (gr.getDestroyedTime() == 0) {
 								gr.setDestroyedTime(System.currentTimeMillis());
 								debug("Fixed broken grave time: " + grave.getGravesConfig().getLocation());
@@ -269,36 +260,26 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 			public void run() {
 				List<GravesConfig> graves1 = storageManager.loadGraves();
 				if (graves1 != null) {
-					for (GravesConfig gr : graves1) {
-						Grave grave = new Grave(plugin, gr);
-						try {
-							grave.loadChunk(false);
-						} catch (Exception e) {
-							e.printStackTrace();
-						}
-						grave.removeHologramsAround();
-						grave.loadBlockMeta(gr.getLocation().getBlock());
-
-						// Display-entities: ensure display entity is present if block is barrier
-						grave.checkBlockDisplayAndFixIfMissing();
-
-						if (grave.recoverMissingMarker()) {
-							grave.createHologram();
-							graves.add(grave);
-							grave.checkTimeLimit(getConfigFile().getGraveTimeLimit());
-							debug("Grave loaded: " + grave.getGravesConfig().getLocation());
-
-						} else {
-							// Only remove if it truly isn't a grave anymore
-							grave.removeGrave(GraveRemoveReason.INVALID);
-							debug("Grave at " + grave.getGravesConfig().getLocation() + " is not valid");
-						}
-					}
-
-					// For flatfile, save once after load to persist any displayUUID fixes
-					if (!storageManager.isMySQL()) {
-						storageManager.saveGravesFromObjects(graves);
-					}
+                    // Publish every logical entry before region callbacks can trigger a snapshot.
+                    List<Grave> restored = new ArrayList<>();
+                    for (GravesConfig gr : graves1) restored.add(new Grave(plugin, gr));
+                    graves.addAll(restored);
+                    for (Grave grave : restored) {
+                        GravesConfig record = grave.getGravesConfig();
+                        plugin.getBukkitScheduler().runTask(plugin, () -> {
+                            if (grave.isRemove() || record.isDestroyed() || !isEnabled()) return;
+                            grave.loadChunk(false);
+                            grave.removeHologramsAround();
+                            if (grave.isValid()) {
+                                grave.loadBlockMeta(record.getLocation().getBlock());
+                                grave.checkBlockDisplayAndFixIfMissing();
+                            }
+                            if (grave.recoverMissingMarker()) {
+                                grave.createHologram();
+                                grave.checkTimeLimit(getConfigFile().getGraveTimeLimit());
+                            } else grave.removeGrave(GraveRemoveReason.INVALID);
+                        }, record.getLocation());
+                    }
 				}
 			}
 		});
@@ -467,7 +448,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 
 	public int numberOfGraves(UUID uuid) {
 		int num = 0;
-		for (Grave grave : getGraves()) {
+		for (Grave grave : new ArrayList<>(getGraves())) {
 			if (grave.getGravesConfig().getUuid().equals(uuid)) {
 				num++;
 			}
@@ -477,7 +458,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 
 	public Grave getOldestGrave(UUID uuid) {
 		Grave oldest = null;
-		for (Grave grave : getGraves()) {
+		for (Grave grave : new ArrayList<>(getGraves())) {
 			if (grave.getGravesConfig().getUuid().equals(uuid)) {
 				if (oldest == null) {
 					oldest = grave;
@@ -492,7 +473,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 
 	public List<Grave> getGraves(Player player) {
 		ArrayList<Grave> ownedGraves = new ArrayList<Grave>();
-		for (Grave grave : getGraves()) {
+		for (Grave grave : new ArrayList<>(getGraves())) {
 			if (grave.isOwner(player)) {
 				ownedGraves.add(grave);
 			}
@@ -512,7 +493,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 
 	public List<Grave> getGraves(String player) {
 		ArrayList<Grave> ownedGraves = new ArrayList<Grave>();
-		for (Grave grave : getGraves()) {
+		for (Grave grave : new ArrayList<>(getGraves())) {
 			if (grave.isOwner(player)) {
 				ownedGraves.add(grave);
 			}

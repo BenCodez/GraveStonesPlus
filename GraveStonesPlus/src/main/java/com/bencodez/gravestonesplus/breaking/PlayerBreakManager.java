@@ -1,13 +1,12 @@
 package com.bencodez.gravestonesplus.breaking;
 
-import java.util.Iterator;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
-import org.bukkit.scheduler.BukkitTask;
+import com.bencodez.simpleapi.folialib.wrapper.task.WrappedTask;
 
 import com.bencodez.gravestonesplus.GraveStonesPlus;
 import com.bencodez.gravestonesplus.graves.Grave;
@@ -56,7 +55,8 @@ public class PlayerBreakManager {
 	/**
 	 * Repeating cleanup and progress task.
 	 */
-	private BukkitTask task;
+	private WrappedTask task;
+    private volatile long generation;
 
 	/**
 	 * Creates the manager.
@@ -72,19 +72,17 @@ public class PlayerBreakManager {
 	 */
 	public void start() {
 		stop();
-		task = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
-
-			@Override
-			public void run() {
-				tick();
-			}
-		}, 1L, 2L);
+		final long expected = ++generation;
+        task = plugin.getBukkitScheduler().getFoliaLib().getImpl().runTimer(() -> {
+            if (generation == expected) tick();
+        }, 1L, 2L);
 	}
 
 	/**
 	 * Stops the repeating task and clears active attempts.
 	 */
 	public void stop() {
+        generation++;
 		if (task != null) {
 			task.cancel();
 			task = null;
@@ -216,90 +214,39 @@ public class PlayerBreakManager {
 	/**
 	 * Performs cleanup and optional progress updates.
 	 */
-	private void tick() {
-		long now = System.currentTimeMillis();
-		ParsedDuration timeout = getHitTimeout();
-
-		Iterator<Map.Entry<UUID, ActiveGraveBreak>> iterator = activeBreaks.entrySet().iterator();
-		while (iterator.hasNext()) {
-			Map.Entry<UUID, ActiveGraveBreak> entry = iterator.next();
-			UUID playerUUID = entry.getKey();
-			ActiveGraveBreak active = entry.getValue();
-
-			Player player = Bukkit.getPlayer(playerUUID);
-			if (player == null || !player.isOnline()) {
-				iterator.remove();
-				continue;
-			}
-
-			Grave grave = getGraveByKey(active.getGraveId());
-			if (grave == null) {
-				iterator.remove();
-				continue;
-			}
-
-			if (!grave.isValid() || grave.getGravesConfig().isDestroyed()) {
-				iterator.remove();
-				continue;
-			}
-
-			if (isTimedOut(active, timeout, now)) {
-				sendCancelledMessage(player);
-				iterator.remove();
-				continue;
-			}
-
-			if (plugin.getConfigFile().isBreakOtherGravesActionBarMessage()) {
-				sendProgress(player, active);
-			}
-		}
-
-		ParsedDuration ownerTimeout = getHitTimeoutOwner();
-
-		Iterator<Map.Entry<UUID, ActiveGraveBreak>> ownerIt = ownerActiveBreaks.entrySet().iterator();
-		while (ownerIt.hasNext()) {
-			Map.Entry<UUID, ActiveGraveBreak> entry = ownerIt.next();
-			UUID playerUUID = entry.getKey();
-			ActiveGraveBreak active = entry.getValue();
-
-			Player player = Bukkit.getPlayer(playerUUID);
-			if (player == null || !player.isOnline()) {
-				ownerIt.remove();
-				continue;
-			}
-
-			Grave grave = getGraveByKey(active.getGraveId());
-			if (grave == null) {
-				ownerIt.remove();
-				continue;
-			}
-
-			if (!grave.isValid() || grave.getGravesConfig().isDestroyed()) {
-				ownerIt.remove();
-				continue;
-			}
-
-			if (isTimedOut(active, ownerTimeout, now)) {
-				sendCancelledMessageOwner(player);
-				ownerIt.remove();
-				continue;
-			}
-
-			if (plugin.getConfigFile().isBreakOwnGraveActionBarMessage()) {
-				sendProgress(player, active);
-			}
-
-			long required = getRequiredBreakTimeOwner().getMillis();
-			if ((now - active.getStartTime()) >= required) {
-				// plugin.debug("Owner break: completing from tick for " + player.getName());
-
-				ownerIt.remove();
-				recordOwnerCompletion(player);
-
-				completeOwnerBreak(player, grave);
-			}
-		}
-	}
+    private void tick() {
+        final long expected = generation;
+        java.util.Set<UUID> players = new java.util.HashSet<>(activeBreaks.keySet()); players.addAll(ownerActiveBreaks.keySet());
+        for (UUID uuid : players) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player == null) { activeBreaks.remove(uuid); ownerActiveBreaks.remove(uuid); continue; }
+            plugin.getBukkitScheduler().runTask(plugin, () -> { if (generation == expected) tickPlayer(player); }, player);
+        }
+    }
+    private void tickPlayer(Player player) {
+        UUID uuid = player.getUniqueId(); long now = System.currentTimeMillis();
+        ActiveGraveBreak active = activeBreaks.get(uuid);
+        if (active != null) {
+            Grave grave = getGraveByKey(active.getGraveId());
+            if (!eligible(player, grave)) activeBreaks.remove(uuid, active);
+            else if (isTimedOut(active, getHitTimeout(), now)) { sendCancelledMessage(player); activeBreaks.remove(uuid, active); }
+            else if (plugin.getConfigFile().isBreakOtherGravesActionBarMessage()) sendProgress(player, active);
+        }
+        active = ownerActiveBreaks.get(uuid);
+        if (active != null) {
+            Grave grave = getGraveByKey(active.getGraveId());
+            if (!eligible(player, grave) || !grave.isOwner(player)) ownerActiveBreaks.remove(uuid, active);
+            else if (isTimedOut(active, getHitTimeoutOwner(), now)) { sendCancelledMessageOwner(player); ownerActiveBreaks.remove(uuid, active); }
+            else {
+                if (plugin.getConfigFile().isBreakOwnGraveActionBarMessage()) sendProgress(player, active);
+                if (now - active.getStartTime() >= getRequiredBreakTimeOwner().getMillis()
+                        && ownerActiveBreaks.remove(uuid, active)) { recordOwnerCompletion(player); completeOwnerBreak(player, grave); }
+            }
+        }
+    }
+    private boolean eligible(Player player, Grave grave) {
+        return player.isOnline() && grave != null && !grave.isRemove() && !grave.getGravesConfig().isDestroyed() && grave.getDistance(player) >= 0 && grave.getDistance(player) <= 7;
+    }
 
 	/**
 	 * Handles a hit on an owner's grave. Uses BreakOwnGraves config values.
@@ -568,7 +515,7 @@ public class PlayerBreakManager {
 			return null;
 		}
 
-		for (Grave grave : plugin.getGraves()) {
+		for (Grave grave : new java.util.ArrayList<>(plugin.getGraves())) {
 			if (grave != null && grave.getGravesConfig() != null && graveKey.equals(buildGraveKey(grave))) {
 				return grave;
 			}

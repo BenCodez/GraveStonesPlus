@@ -98,7 +98,7 @@ public class GraveStorageManager {
 	public void saveGravesFromObjects(List<Grave> graves) {
 		List<GravesConfig> list = new ArrayList<GravesConfig>();
 		if (graves != null) {
-			for (Grave g : graves) {
+			for (Grave g : new java.util.ArrayList<>(graves)) {
 				if (g != null && g.getGravesConfig() != null) {
 					list.add(g.getGravesConfig());
 				}
@@ -151,7 +151,7 @@ public void updateExistingGrave(GravesConfig grave, boolean broken) {
 	public void saveBrokenGravesFromObjects(List<Grave> brokenGraves) {
 		List<GravesConfig> list = new ArrayList<GravesConfig>();
 		if (brokenGraves != null) {
-			for (Grave g : brokenGraves) {
+			for (Grave g : new java.util.ArrayList<>(brokenGraves)) {
 				if (g != null && g.getGravesConfig() != null) {
 					list.add(g.getGravesConfig());
 				}

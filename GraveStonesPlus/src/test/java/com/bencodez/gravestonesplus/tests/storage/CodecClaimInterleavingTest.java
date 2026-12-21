@@ -35,7 +35,7 @@ class CodecClaimInterleavingTest {
             when(actor.getInventory()).thenReturn(mock(org.bukkit.inventory.PlayerInventory.class));
             var grave=spy(new Grave(plugin,healthy));doNothing().when(grave).removeCompass();doNothing().when(grave).removeHologramsAround();doNothing().when(grave).removeHologram();
             doAnswer(call->{locations.setBrokenGrave(List.of(healthy));locations.setGrave(List.of());return null;}).when(plugin).removeGrave(grave);
-            grave.claim(actor);assertEquals(1,asynchronous.size());
+            grave.claim(actor);grave.claim(actor);assertEquals(1,asynchronous.size());
             // Existing legacy XP ordering is deliberately not changed by this codec fix.
             verify(plugin.getUserManager().getUser(actor)).giveExp(17);
             bad.put("ItemsEncoded",fixture.frame(2));

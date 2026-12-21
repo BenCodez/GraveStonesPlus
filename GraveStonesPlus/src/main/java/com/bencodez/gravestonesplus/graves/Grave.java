@@ -105,13 +105,20 @@ public class Grave {
 		MiscUtils.getInstance().setBlockMeta(block, "Grave", this);
 	}
 
-	/**
-	 * Calls a Bukkit event on the main thread. If called off-thread, it schedules
-	 * the call for next tick.
-	 *
-	 * @param event Event
-	 */
-	private void callEventSync(final Event event) {
+    private void clearOwnedMarker() {
+        Block block = gravesConfig.getLocation().getBlock();
+        if (MiscUtils.getInstance().getBlockMeta(block, "Grave") != this) return;
+        block.removeMetadata("Grave", plugin);
+        if (isValid()) block.setType(Material.AIR);
+    }
+
+    private boolean regionServer() {
+        return plugin.getBukkitScheduler().getFoliaLib().isFolia();
+    }
+
+    private final java.util.concurrent.atomic.AtomicBoolean claiming = new java.util.concurrent.atomic.AtomicBoolean();
+
+    private void callEventSync(final Event event) {
 		if (event == null) {
 			return;
 		}
@@ -130,6 +137,21 @@ public class Grave {
 	 * @param task If true, run chunk load in a scheduled task
 	 */
 	public void loadChunk(boolean task) {
+        if (plugin.getBukkitScheduler().getFoliaLib().isFolia()) {
+            // Folia's force-loaded flag belongs to the global region, not this
+            // chunk's owner. Its location scheduler holds a chunk ticket while
+            // work is pending; retain the existing six-second window that way
+            // without changing persistent world force-load state.
+            Runnable load = () -> {
+                if (!plugin.isEnabled()) return;
+                gravesConfig.getLocation().getBlock().getChunk().load(false);
+                plugin.getBukkitScheduler().runTaskLater(plugin, () -> {}, 6L,
+                        gravesConfig.getLocation());
+            };
+            if (task) plugin.getBukkitScheduler().runTask(plugin, load, gravesConfig.getLocation());
+            else load.run();
+            return;
+        }
 		if (task) {
 			plugin.getBukkitScheduler().runTask(plugin, new Runnable() {
 
@@ -304,8 +326,7 @@ public class Grave {
 
 			@Override
 			public void run() {
-				Block block = gravesConfig.getLocation().getBlock();
-				block.setType(Material.AIR);
+				clearOwnedMarker();
 			}
 		}, gravesConfig.getLocation());
 	}
@@ -486,8 +507,7 @@ public class Grave {
 					}
 				}
 
-				gravesConfig.getLocation().getBlock().removeMetadata("Grave", plugin);
-				gravesConfig.getLocation().getBlock().setType(Material.AIR);
+				clearOwnedMarker();
 			}
 		}, gravesConfig.getLocation());
 
@@ -934,6 +954,7 @@ public class Grave {
 	}
 
 	public void createBrokenGrave() {
+        if (claiming.get()) return;
         if (gravesConfig.hasUnreadableItems()) return;
 		remove = false;
 		lastClick = 0;
@@ -1053,11 +1074,12 @@ public class Grave {
 	}
 
 	public void claim(final Player player) {
-        if (gravesConfig.hasUnreadableItems()) return;
+        if (remove || gravesConfig.isDestroyed() || gravesConfig.hasUnreadableItems() || !claiming.compareAndSet(false, true)) return;
 		// Fire claim event (sync). Claim is initiated from sync events/listeners.
 		GraveClaimEvent claimEvent = new GraveClaimEvent(this, player, isOwner(player));
 		callEventSync(claimEvent);
 		if (claimEvent.isCancelled()) {
+            claiming.set(false);
 			return;
 		}
 
@@ -1080,7 +1102,7 @@ public class Grave {
 					}
 				}
 
-				plugin.getBukkitScheduler().runTask(plugin, new Runnable() {
+				Runnable delivery = new Runnable() {
 
 					@Override
 					public void run() {
@@ -1164,10 +1186,16 @@ public class Grave {
 							user.sendMessage(plugin.getConfigFile().getFormatItemsNotInGrave());
 						}
 
-						removeHologramsAround();
-						removeGrave(GraveRemoveReason.CLAIMED);
+						Runnable cleanup = () -> {
+                            removeHologramsAround();
+                            removeGrave(GraveRemoveReason.CLAIMED);
+                        };
+                        if (regionServer()) plugin.getBukkitScheduler().runTask(plugin, cleanup, gravesConfig.getLocation());
+                        else cleanup.run();
 					}
-				});
+                };
+                if (regionServer()) plugin.getBukkitScheduler().runTask(plugin, delivery, player);
+                else plugin.getBukkitScheduler().runTask(plugin, delivery);
 			}
 		});
 	}
@@ -1175,7 +1203,9 @@ public class Grave {
 	public void removeCompass() {
 		NamespacedKey key = new NamespacedKey(plugin, "gravecompass");
 		for (Player player : Bukkit.getOnlinePlayers()) {
-			for (ItemStack item : player.getInventory().getContents()) {
+			plugin.getBukkitScheduler().runTask(plugin, () -> {
+            if (!player.isOnline()) return;
+            for (ItemStack item : player.getInventory().getContents()) {
 				if (item != null && item.getType().equals(Material.COMPASS)) {
 					if (item.hasItemMeta() && item.getItemMeta() instanceof CompassMeta) {
 						CompassMeta meta = (CompassMeta) item.getItemMeta();
@@ -1190,6 +1220,7 @@ public class Grave {
 					}
 				}
 			}
+            }, player);
 		}
 	}
 

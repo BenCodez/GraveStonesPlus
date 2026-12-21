@@ -204,6 +204,24 @@ class GraveRecoveryTest {
         assertFalse(record.isDestroyed());
     }
 
+    @Test void delayedRemovalCannotEraseAReplacementBlock() {
+        GraveStonesPlus plugin = mock(GraveStonesPlus.class, RETURNS_DEEP_STUBS);
+        Block block = mock(Block.class);
+        when(block.getType()).thenReturn(Material.STONE);
+        GravesConfig record = record(false, "CHEST", block);
+        Grave grave = new Grave(plugin, record);
+        MiscUtils misc = mock(MiscUtils.class);
+        try (MockedStatic<MiscUtils> utils = mockStatic(MiscUtils.class)) {
+            utils.when(MiscUtils::getInstance).thenReturn(misc);
+            when(misc.getBlockMeta(block, "Grave")).thenReturn(grave);
+            grave.removeSkull();
+            ArgumentCaptor<Runnable> callback = ArgumentCaptor.forClass(Runnable.class);
+            verify(plugin.getBukkitScheduler()).runTask(eq(plugin), callback.capture(), eq(record.getLocation()));
+            callback.getValue().run();
+            verify(block, never()).setType(any(Material.class));
+        }
+    }
+
     private static void setField(Object target, String name, Object value) throws Exception {
         Field field = GraveStonesPlus.class.getDeclaredField(name);
         field.setAccessible(true);

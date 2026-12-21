@@ -223,3 +223,7 @@ Format:
 # LimitPermissions:
 #   vip: 20
 # Above a reduced cap, existing graves stay intact and new deaths use native drops until back within the limit.
+
+# Optional whole-unit Vault cost for /gsp recoverpaid. Zero disables it.
+# Paper and Spigot only. Ordinary claims remain free.
+RemoteRecoveryCost: 0

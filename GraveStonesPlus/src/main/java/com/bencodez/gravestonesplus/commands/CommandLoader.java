@@ -68,6 +68,33 @@ public class CommandLoader {
 	}
 
 	public void loadCommands() {
+        TabCompleteHandler.getInstance().addTabCompleteOption("(RecoveryPrice)", "price");
+        for (String[] syntax : List.of(new String[]{"RecoverPaid"}, new String[]{"RecoverPaid", "(RecoveryPrice)"})) {
+            plugin.getCommands().add(new CommandHandler(plugin, syntax, "GraveStonesPlus.RemoteRecovery",
+                    "Quote or confirm remote recovery of your newest grave", false) {
+                @Override public void execute(CommandSender sender, String[] args) {
+                    if (!(sender instanceof Player player)) return;
+                    String confirmed = args.length == 2 ? args[1] : "";
+                    var dispatch = ownerDispatch(player, "GraveStonesPlus.RemoteRecovery");
+                    dispatch.accept(() -> {
+                        int cost = com.bencodez.gravestonesplus.pluginhandles.RecoveryFee.price(plugin);
+                        if (cost <= 0) { player.sendMessage("Paid recovery is disabled."); return; }
+                        Grave grave = plugin.getLatestGrave(player);
+                        if (grave == null) { player.sendMessage("No active grave."); return; }
+                        if (!Integer.toString(cost).equals(confirmed)) {
+                            player.sendMessage("Recover your newest grave for " + cost + " with /gsp recoverpaid " + cost);
+                            return;
+                        }
+                        grave.recoverPaid(player, cost).thenAccept(result -> dispatch.accept(() -> {
+                            if (result == com.bencodez.gravestonesplus.graves.ClaimResult.HELD)
+                                player.sendMessage("Recovery held. Ask an administrator to check the payment before retrying.");
+                            else if (result != com.bencodez.gravestonesplus.graves.ClaimResult.COMPLETED)
+                                player.sendMessage("Recovery declined. Check your balance, permissions and inventory space.");
+                        }));
+                    });
+                }
+            });
+        }
         TabCompleteHandler.getInstance().addTabCompleteOption("(GraveOwner)", "*");
         TabCompleteHandler.getInstance().addTabCompleteOption("(GraveState)", "active", "history", "blocked");
         for (String[] syntax : List.of(new String[]{"Diagnose"}, new String[]{"Diagnose", "(GraveHelper)"},

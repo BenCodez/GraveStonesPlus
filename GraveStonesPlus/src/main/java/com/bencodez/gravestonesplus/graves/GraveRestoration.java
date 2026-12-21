@@ -29,6 +29,7 @@ public final class GraveRestoration {
     private final Map<ChunkKey, Set<String>> chunks = new HashMap<>();
     // Shares pending record ownership and retention; never scans worlds or publishes a live Grave.
     private final Map<PositionKey, Set<String>> positions = new HashMap<>();
+    private final Map<PositionKey, Set<WithheldMarker>> withheld = new HashMap<>();
     private record ChunkKey(UUID world, int x, int z) {}
     private record PositionKey(UUID world, int x, int y, int z) {
         ChunkKey chunk() { return new ChunkKey(world, x >> 4, z >> 4); }
@@ -192,7 +193,7 @@ public final class GraveRestoration {
         else cycle();
     }
     private GraveStorageManager.RestorationRecords cachedFlatRecords() {
-        return new GraveStorageManager.RestorationRecords(storage.loadGraves(), storage.loadBrokenGraves());
+        return new GraveStorageManager.RestorationRecords(storage.loadGraves(), storage.loadBrokenGraves(), storage.withheldMarkers());
     }
     private CompletableFuture<GraveStorageManager.RestorationRecords> loadCachedFlatOnOwner() {
         var result = new CompletableFuture<GraveStorageManager.RestorationRecords>();
@@ -209,7 +210,7 @@ public final class GraveRestoration {
     private CompletableFuture<Void> acceptRecordsOnOwner(GraveStorageManager.RestorationRecords records, boolean inline) {
         var result = new CompletableFuture<Void>();
         class Accept implements Runnable {
-            int activeCursor, brokenCursor, invalid;
+            int activeCursor, brokenCursor, markerCursor, invalid;
             void schedule() {
                 try { plugin.getBukkitScheduler().runTask(plugin, this); }
                 catch (RuntimeException rejected) { result.completeExceptionally(rejected); }
@@ -217,6 +218,12 @@ public final class GraveRestoration {
             public void run() {
                 if (retired || !plugin.isEnabled()) { result.completeExceptionally(new IllegalStateException("Grave restoration retired")); return; }
                 try {
+                    if (markerCursor < records.withheld().size()) {
+                        int end = Math.min(markerCursor + MAX_BATCH, records.withheld().size());
+                        protect(records.withheld().subList(markerCursor, end));
+                        markerCursor = end;
+                        if (markerCursor < records.withheld().size()) { schedule(); return; }
+                    }
                     int activeEnd = Math.min(records.active().size(), activeCursor + MAX_BATCH);
                     int brokenEnd = Math.min(records.broken().size(), brokenCursor + MAX_BATCH - (activeEnd - activeCursor));
                     invalid = acceptRecordBatch(records.active().subList(activeCursor, activeEnd),
@@ -234,7 +241,14 @@ public final class GraveRestoration {
         if (inline) accept.run(); else accept.schedule();
         return result;
     }
+    private synchronized void protect(List<WithheldMarker> markers) {
+        for (WithheldMarker marker : markers) {
+            PositionKey key = new PositionKey(marker.world(), marker.x(), marker.y(), marker.z());
+            withheld.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).add(marker);
+        }
+    }
     private synchronized void indexCachedRecords(GraveStorageManager.RestorationRecords records) {
+        protect(records.withheld());
         // Borrow already-loaded records only until owner preparation. Do not construct
         // GravesConfig, resolve worlds, serialize inventories or publish live Graves here.
         for (GravesConfig grave : records.active()) {
@@ -481,6 +495,13 @@ public final class GraveRestoration {
     public synchronized String pendingMarkerIdentity(Block block, Material expected) {
         if (retired || block == null || !plugin.isEnabled()) return null;
         PositionKey position = new PositionKey(block.getWorld().getUID(), block.getX(), block.getY(), block.getZ());
+        Set<WithheldMarker> protectedRows = withheld.get(position);
+        if (protectedRows != null && block.getWorld().isChunkLoaded(position.x() >> 4, position.z() >> 4)) {
+            for (WithheldMarker marker : protectedRows) {
+                if (markerMaterial(marker.displayType()) == expected
+                        && !GraveMarkerCleanup.hasConflictingIdentity(plugin, block, marker.identity())) return marker.identity();
+            }
+        }
         Set<String> candidates = positions.get(position);
         if (candidates == null && !recordsLoaded) return startupTaggedIdentity(block, expected, position);
         if (candidates == null || !block.getWorld().isChunkLoaded(position.x() >> 4, position.z() >> 4)) return null;
@@ -535,9 +556,10 @@ public final class GraveRestoration {
                     || markerMaterial(record) != expected) || grave != null && grave.isRemove()) return null;
         return GraveMarkerCleanup.hasConflictingIdentity(plugin, block, identity) ? null : identity;
     }
-    private Material markerMaterial(GravesConfig record) {
+    private Material markerMaterial(GravesConfig record) { return markerMaterial(record.getGraveDisplayType()); }
+    private Material markerMaterial(String displayType) {
         GraveDisplayType type;
-        try { type = GraveDisplayType.valueOf(record.getGraveDisplayType().trim().toUpperCase(Locale.ROOT)); }
+        try { type = GraveDisplayType.valueOf(displayType.trim().toUpperCase(Locale.ROOT)); }
         catch (RuntimeException invalid) { type = plugin.getConfigFile().getGraveDisplayTypeEnum(); }
         if (type == null) return null;
         return switch (type) { case CHEST -> Material.CHEST; case DISPLAY_ENTITY -> Material.BARRIER; case PLAYER_HEAD -> Material.PLAYER_HEAD; };

@@ -163,8 +163,104 @@ public class GraveStorageManager {
         String id = com.bencodez.gravestonesplus.graves.GraveIdentity.of(grave);
         restoringActive.remove(id); restoringBroken.remove(id);
     }
+    // Separate from startup retention. A delayed marker must not disappear when an
+    // unrelated save or shutdown snapshots only the already published live list.
+    private final java.util.Map<String, GravesConfig> flatDeaths = new java.util.LinkedHashMap<>();
+
+    private final java.util.Set<String> preparingDeaths = new java.util.HashSet<>();
+    private Recovery lastRecovery;
+
+    /** Prepare all item data before limit removal, without holding the storage monitor. */
+    public FlatDeath prepareFlatDeath(GravesConfig grave) {
+        String id = com.bencodez.gravestonesplus.graves.GraveIdentity.of(grave);
+        if (id == null || isMySQL() || !plugin.isEnabled()) return null;
+        var actor = plugin.getFeatureIO().retainActor();
+        if (actor == null) return null;
+        boolean admitted = false;
+        try {
+            Recovery before;
+            Recovery pending;
+            synchronized (this) {
+                before = lastRecovery;
+                // A pending record can become live and leave restoration while the
+                // owner is copying inventory data, without triggering another save.
+                pending = new Recovery(preserving(List.of(), false), preserving(List.of(), true));
+            }
+            GravesConfig prepared = snapshot(grave);
+            prepared.preparedRecordForStorage();
+            Recovery visible = liveSnapshot();
+            Recovery live = new Recovery(overlay(pending.active(), visible.active()),
+                    overlay(pending.broken(), visible.broken()));
+            synchronized (this) {
+                if (backend == null || closeRequested || backendClosed || !plugin.isEnabled()
+                        || flatDeaths.size() + preparingDeaths.size() >= 4096 || flatDeaths.containsKey(id)
+                        || restoringActive.containsKey(id) || restoringBroken.containsKey(id)
+                        || !preparingDeaths.add(id)) return null;
+                admitted = true;
+                return new FlatDeath(id, prepared, actor, before, live);
+            }
+        } finally { if (!admitted) actor.close(); }
+    }
+
+    public final class FlatDeath implements AutoCloseable {
+        private final String id;
+        private final GravesConfig prepared;
+        private final com.bencodez.gravestonesplus.graves.FeatureIO.Actor actor;
+        private final Recovery before, live;
+        private boolean used;
+        private FlatDeath(String id, GravesConfig prepared, com.bencodez.gravestonesplus.graves.FeatureIO.Actor actor,
+                Recovery before, Recovery live) {
+            this.id = id;
+            this.prepared = prepared;
+            this.actor = actor;
+            this.before = before;
+            this.live = live;
+        }
+
+        public boolean capture(Runnable nativeMutation) {
+            synchronized (GraveStorageManager.this) {
+                if (used || closeRequested || backendClosed || !plugin.isEnabled()) return false;
+                used = true;
+                preparingDeaths.remove(id);
+                flatDeaths.put(id, prepared);
+                // Limit removal or another region may have published a newer live snapshot.
+                Recovery current = lastRecovery == before ? live : lastRecovery;
+                retained = new Recovery(preserving(current.active(), false), preserving(current.broken(), true));
+            }
+            // Shutdown drains retained state. Neither the storage lock nor an unsubmitted
+            // I/O ticket may be held while the event mutation can reenter plugin shutdown.
+            try {
+                nativeMutation.run();
+                return true;
+            } finally {
+                plugin.getFeatureIO().requestDrain();
+                actor.close();
+            }
+        }
+        @Override public void close() {
+            synchronized (GraveStorageManager.this) {
+                if (used) return;
+                used = true;
+                preparingDeaths.remove(id);
+            }
+            actor.close();
+        }
+    }
+
+    public synchronized void flatDeathPublished(GravesConfig grave) {
+        flatDeaths.remove(com.bencodez.gravestonesplus.graves.GraveIdentity.of(grave));
+    }
+
+    private List<GravesConfig> overlay(List<GravesConfig> prior, List<GravesConfig> current) {
+        java.util.Map<String, GravesConfig> combined = new java.util.LinkedHashMap<>();
+        for (GravesConfig record : prior) combined.put(restorationKey(record), record);
+        for (GravesConfig record : current) combined.put(restorationKey(record), record);
+        return List.copyOf(combined.values());
+    }
+
     private List<GravesConfig> preserving(List<GravesConfig> current, boolean broken) {
         java.util.Map<String, GravesConfig> result = new java.util.LinkedHashMap<>(broken ? restoringBroken : restoringActive);
+        if (!broken) result.putAll(flatDeaths);
         for (GravesConfig grave : current) result.put(restorationKey(grave), grave);
         return List.copyOf(result.values());
     }
@@ -227,7 +323,14 @@ public class GraveStorageManager {
 		return backend != null ? backend.loadBrokenGraves() : new ArrayList<GravesConfig>();
 	}
 
-    public record RestorationRecords(List<GravesConfig> active, List<GravesConfig> broken) {}
+    public List<WithheldMarker> withheldMarkers() {
+        return backend instanceof FlatFileGraveStorageBackend flat ? flat.withheldMarkers() : List.of();
+    }
+    public record RestorationRecords(List<GravesConfig> active, List<GravesConfig> broken, List<WithheldMarker> withheld) {
+        public RestorationRecords(List<GravesConfig> active, List<GravesConfig> broken) {
+            this(active, broken, List.of());
+        }
+    }
     /** Keep JDBC on the serial I/O owner and Bukkit decoding/world lookup on the server owner. */
     public java.util.concurrent.CompletableFuture<RestorationRecords> loadMySQLForRestoration() {
         if (!(backend instanceof MySQLGraveStorageBackend sql))
@@ -249,6 +352,7 @@ public class GraveStorageManager {
         }).thenCompose(raw -> {
             var result = new java.util.concurrent.CompletableFuture<RestorationRecords>();
             class Decode implements Runnable {
+                final List<WithheldMarker> withheld = new ArrayList<>();
                 final List<GravesConfig> active = new ArrayList<>(), broken = new ArrayList<>();
                 int audience, cursor;
                 void schedule() {
@@ -263,12 +367,15 @@ public class GraveStorageManager {
                         while (audience < raw.size() && budget > 0) {
                             var rows = raw.get(audience);
                             if (cursor == rows.size()) { audience++; cursor = 0; continue; }
-                            GravesConfig decoded = rows.get(cursor++).get();
+                            java.util.function.Supplier<GravesConfig> source = rows.get(cursor++);
+                            GravesConfig decoded = source.get();
+                            if (decoded == null && audience == 0 && source instanceof GravesMySQLTable.DeferredRow row
+                                    && row.marker() != null) withheld.add(row.marker());
                             if (decoded != null) (audience == 0 ? active : broken).add(decoded);
                             budget--;
                         }
                         if (audience == raw.size() || audience == 1 && cursor == raw.get(1).size())
-                            result.complete(new RestorationRecords(List.copyOf(active), List.copyOf(broken)));
+                            result.complete(new RestorationRecords(List.copyOf(active), List.copyOf(broken), List.copyOf(withheld)));
                         else schedule();
                     } catch (Throwable failure) { result.completeExceptionally(failure); }
                 }
@@ -312,6 +419,10 @@ public class GraveStorageManager {
             enqueue(() -> backend.saveGraves(safe));
 		}
 	}
+
+    public boolean conflictsWithActive(GravesConfig target) {
+        return backend instanceof FlatFileGraveStorageBackend flat && flat.conflictsWithActive(target);
+    }
 
 	/**
 	 * @return true if using MySQL backend
@@ -520,10 +631,15 @@ public synchronized void updateExistingGrave(GravesConfig grave, boolean broken)
 		return result;
 	}
     private Recovery recoverySnapshot() {
+        Recovery visible = liveSnapshot();
+        lastRecovery = new Recovery(preserving(visible.active(), false), preserving(visible.broken(), true));
+        return lastRecovery;
+    }
+    private Recovery liveSnapshot() {
         List<GravesConfig> active = new ArrayList<>(), broken = new ArrayList<>();
         for (Grave grave : plugin.activeGraveSnapshot()) active.add(snapshot(grave.getGravesConfig()));
         for (Grave grave : plugin.brokenGraveSnapshot()) broken.add(snapshot(grave.getGravesConfig()));
-        return new Recovery(preserving(active, false), preserving(broken, true));
+        return new Recovery(List.copyOf(active), List.copyOf(broken));
     }
     /** Runs only on the serial disk owner after older admitted work has drained. */
     private void flushRetained() {

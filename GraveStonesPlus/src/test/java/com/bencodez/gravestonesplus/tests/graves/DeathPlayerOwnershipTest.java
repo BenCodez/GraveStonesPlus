@@ -21,6 +21,27 @@ import com.bencodez.gravestonesplus.listeners.PlayerDeathListener;
 
 /** Production death/respawn entry points, with independently controlled region/player queues. */
 class DeathPlayerOwnershipTest {
+    @Test void rejectedFlatCaptureLeavesOldestGraveAndNativeDropsAlone() throws Exception {
+        try (var h = new GraveActionsTest.Harness()) {
+            var listener = new PlayerDeathListener(h.plugin);
+            capture(h, listener, h.owner, h.ownerInventory, h.stored);
+            when(h.ownerInventory.getItem(4)).thenReturn(h.stored);
+            when(h.plugin.getStorageManager().prepareFlatDeath(any())).thenReturn(null);
+            when(h.config.getGraveLimit()).thenReturn(1);
+            when(h.plugin.numberOfGraves(h.owner.getUniqueId())).thenReturn(1);
+            var oldest = mock(Grave.class);
+            when(h.plugin.getOldestGrave(h.owner.getUniqueId())).thenReturn(oldest);
+            var event = mock(PlayerDeathEvent.class);
+            when(event.getEntity()).thenReturn(h.owner);
+            var drops = new ArrayList<>(List.of(h.stored));
+            when(event.getDrops()).thenReturn(drops);
+            listener.onPlayerDeath(event);
+            verify(oldest, never()).removeGrave(any());
+            verify(event, never()).setDroppedExp(anyInt());
+            assertEquals(List.of(h.stored), drops);
+        }
+    }
+
     @ParameterizedTest @ValueSource(booleans = { true, false })
     void preservesPluginDropsAndOnlyConsumesInventoryQuantities(boolean keep) throws Exception {
         try (var h = new GraveActionsTest.Harness()) {
@@ -101,6 +122,13 @@ class DeathPlayerOwnershipTest {
     }
     private static void capture(GraveActionsTest.Harness h, PlayerDeathListener listener, Player player,
             PlayerInventory inventory, ItemStack item) {
+        if (h.plugin.getStorageManager() == null) {
+            var backend = mock(com.bencodez.gravestonesplus.storage.GraveStorageManager.class);
+            when(h.plugin.getStorageManager()).thenReturn(backend);
+            var capture = mock(com.bencodez.gravestonesplus.storage.GraveStorageManager.FlatDeath.class);
+            when(backend.prepareFlatDeath(any())).thenReturn(capture);
+            doAnswer(call -> { ((Runnable) call.getArgument(0)).run(); return true; }).when(capture).capture(any());
+        }
         when(h.folia.isFolia()).thenReturn(true);
         when(h.config.getDisabledWorlds()).thenReturn(new ArrayList<>());
         when(h.config.getGraveLimit()).thenReturn(10);

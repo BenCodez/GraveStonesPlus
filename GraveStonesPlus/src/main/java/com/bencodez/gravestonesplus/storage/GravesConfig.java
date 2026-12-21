@@ -29,6 +29,14 @@ public class GravesConfig implements ConfigurationSerializable {
 
     private HashMap<Integer, ItemStack> items;
     private transient Map<String, Object> unreadableRecord;
+    private transient Map<String, Object> originalRecord;
+
+    Object storedIdentityKey() {
+        return java.util.Arrays.asList(uuid, worldId,
+                location == null ? null : location.getBlockX(),
+                location == null ? null : location.getBlockY(),
+                location == null ? null : location.getBlockZ(), time);
+    }
     public boolean hasUnreadableItems() { return unreadableRecord != null; }
     private void requireReadableItems() {
         if (hasUnreadableItems()) throw new IllegalStateException("Grave inventory unavailable");
@@ -173,6 +181,20 @@ public class GravesConfig implements ConfigurationSerializable {
 		this.graveDisplayType = normalizeDisplayType(graveDisplayType, displayUUID);
 	}
 
+    /** Project detached input fields or the prepared snapshot without decoding any items. */
+    Map<String, Object> originalRepresentation() {
+        Map<String, Object> result = originalRecord != null
+                ? copyRecord(originalRecord) : serialize();
+        if (!hasUnreadableItems() && originalRecord != null
+                && (destroyed != Boolean.parseBoolean(String.valueOf(originalRecord.get("Destroyed")))
+                    || destroyedTime != NumberConversions.toLong(originalRecord.get("DestroyedTime")))) {
+            // Preserve reward bytes, but never project an acknowledged live removal back to its old active state.
+            result.put("Destroyed", destroyed); result.put("DestroyedTime", destroyedTime);
+        }
+        result.putIfAbsent("==", GravesConfig.class.getName());
+        return result;
+    }
+
 	@Override
 	public Map<String, Object> serialize() {
         if (hasUnreadableItems()) return copyRecord(unreadableRecord);
@@ -279,6 +301,7 @@ public class GravesConfig implements ConfigurationSerializable {
 
         GravesConfig record = new GravesConfig(uuid, playerName, loc, items, exp, deathMessage, time, destroyed, destroyedTime,
                 displayUUID, interactUUID, normalizeDisplayType(displayTypeStr, displayUUID));
+        record.originalRecord = PreparedLegacyItems.captureRecord(deserialize);
         if (unreadable) record.unreadableRecord = copyRecord(deserialize);
         record.setWorldId(worldId); return record;
 	}
@@ -291,7 +314,7 @@ public class GravesConfig implements ConfigurationSerializable {
 	 * @param displayUUID Display entity UUID
 	 * @return Valid enum name
 	 */
-	private static String normalizeDisplayType(String value, UUID displayUUID) {
+	static String normalizeDisplayType(String value, UUID displayUUID) {
 		// Backwards compatibility inference
 		if (value == null || value.trim().isEmpty()) {
 			if (displayUUID != null) {

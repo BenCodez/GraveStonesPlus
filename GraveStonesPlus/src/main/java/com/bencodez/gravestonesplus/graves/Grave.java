@@ -269,6 +269,7 @@ public class Grave {
 	 * Creates the grave marker in the world based on the stored display type.
 	 */
     public void createGrave() {
+        if (gravesConfig.hasUnreadableItems()) return;
         createMarkerAsync(false).whenComplete((created, failure) -> {
             if (failure != null) plugin.getLogger().warning("Grave marker creation failed; retained grave data requires reconciliation.");
         });
@@ -612,6 +613,7 @@ public class Grave {
 	 * @param reason Removal reason
 	 */
     public void removeGrave(final GraveRemoveReason reason) {
+        if (gravesConfig.hasUnreadableItems()) return;
         if (reason == GraveRemoveReason.LIMIT_REACHED && !plugin.isLiveGrave(this)
                 && plugin.getGraveRestoration() != null
                 && plugin.getGraveRestoration().hasPending(GraveIdentity.of(gravesConfig))) {
@@ -1322,6 +1324,7 @@ public class Grave {
     public void createBrokenGrave() { plugin.recreateBrokenGrave(this, null, true); }
     /** Check durable history before any marker, destroyed-state or active-list mutation. */
     public java.util.concurrent.CompletableFuture<Boolean> recreateAsync(Player actor, boolean createMarker) {
+        if (gravesConfig.hasUnreadableItems()) return java.util.concurrent.CompletableFuture.completedFuture(false);
         final String identity = GraveIdentity.of(gravesConfig);
         synchronized (this) {
             if (!recreationStateAllowed(identity)) return java.util.concurrent.CompletableFuture.completedFuture(false);
@@ -1588,6 +1591,7 @@ public class Grave {
      * an already requested drop. Player is retained for source compatibility.
      */
     public void dropItemsOnGround(Player recipient) {
+        if (gravesConfig.hasUnreadableItems()) return;
         Location location = gravesConfig.getLocation();
         if (location == null || location.getWorld() == null) return;
         Location target = location.clone();
@@ -1969,6 +1973,7 @@ public class Grave {
     }
     private java.util.concurrent.CompletableFuture<ClaimResult> startClaim(Player player,
             com.bencodez.gravestonesplus.breaking.PlayerBreakManager.CompletedBreak proof, boolean nearby, int cost) {
+        if (gravesConfig.hasUnreadableItems()) return java.util.concurrent.CompletableFuture.completedFuture(ClaimResult.DENIED);
         var attempt = new ClaimAttempt();
         attempt.cost = cost;
         var lifecycle = new java.util.concurrent.CompletableFuture<Boolean>();

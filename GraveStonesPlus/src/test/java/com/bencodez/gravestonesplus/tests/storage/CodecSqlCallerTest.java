@@ -8,6 +8,19 @@ import org.bukkit.*;
 import org.junit.jupiter.api.Test;
 import com.bencodez.gravestonesplus.storage.GravesMySQLTable;
 class CodecSqlCallerTest {
+    @Test void encodingFailureNeverProducesAnEmptySqlValue() throws Exception {
+        var record = new com.bencodez.gravestonesplus.storage.GravesConfig(java.util.UUID.randomUUID(), "Owner",
+                null, new java.util.HashMap<>(), 17, "death", 123L, false, 0L, null, null, "CHEST");
+        var method = record.getClass().getDeclaredMethod("encodedItemsForStorage");
+        method.setAccessible(true);
+        try (var codec = mockStatic(com.bencodez.gravestonesplus.storage.InventorySerializer.class)) {
+            codec.when(() -> com.bencodez.gravestonesplus.storage.InventorySerializer.encode(any()))
+                    .thenThrow(new java.io.IOException("synthetic"));
+            var failure = assertThrows(java.lang.reflect.InvocationTargetException.class,
+                    () -> method.invoke(record));
+            assertInstanceOf(java.io.UncheckedIOException.class, failure.getCause());
+        }
+    }
     static Field field(Class<?> type,String name)throws Exception {
         for(Class<?> current=type;current!=null;current=current.getSuperclass())try{var field=current.getDeclaredField(name);field.setAccessible(true);return field;}catch(NoSuchFieldException absent){}
         throw new NoSuchFieldException(name);

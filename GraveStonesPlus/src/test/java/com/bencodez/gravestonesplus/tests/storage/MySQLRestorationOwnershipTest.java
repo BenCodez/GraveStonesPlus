@@ -330,6 +330,25 @@ class MySQLRestorationOwnershipTest {
         }
     }
 
+    @Test void damagedSqlRowOnlyRetainsActiveMarkerMetadata() throws Exception {
+        try (var h = new Fixture(); var bukkit = mockStatic(Bukkit.class)) {
+            when(h.rows.next()).thenReturn(true, false, true, false);
+            when(h.rows.getString("items_encoded")).thenReturn("!invalid!");
+            when(h.rows.getString("grave_display_type")).thenReturn("CHEST");
+            var result = h.storage.loadMySQLForRestoration();
+            h.io.barrier().get(5, TimeUnit.SECONDS);
+            h.ownerTasks.remove().run();
+            var records = result.get(5, TimeUnit.SECONDS);
+            assertTrue(records.active().isEmpty());
+            assertTrue(records.broken().isEmpty());
+            assertEquals(1, records.withheld().size());
+            var marker = records.withheld().getFirst();
+            assertEquals(h.player + "/42/" + h.world + "/11/64/-9", marker.identity());
+            assertEquals("CHEST", marker.displayType());
+            verify(h.statement, never()).executeUpdate();
+        }
+    }
+
     @Test void actualJdbcReadDefersWorldAndItemsUntilServerOwnerThenRetainsIdentity() throws Exception {
         try (var h = new Fixture(); var bukkit = mockStatic(Bukkit.class); var inventory = mockStatic(InventorySerializer.class)) {
             Thread owner = Thread.currentThread(); World world = mock(World.class); when(world.getUID()).thenReturn(h.world);

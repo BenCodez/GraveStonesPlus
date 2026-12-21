@@ -18,17 +18,28 @@ public final class RecoveryFee {
     public static boolean withdraw(Player player, int price) {
         if (price <= 0 || !Bukkit.isPrimaryThread()) return false;
         Object provider;
-        java.lang.reflect.Method withdraw;
-        java.lang.reflect.Method successful;
+        Class<?> api;
         try {
             var vault = Bukkit.getPluginManager().getPlugin("Vault");
             if (vault == null || !vault.isEnabled()) return false;
             ClassLoader loader = vault.getClass().getClassLoader();
-            Class<?> api = loader.loadClass("net.milkbowl.vault.economy.Economy");
+            api = loader.loadClass("net.milkbowl.vault.economy.Economy");
             provider = Bukkit.getServicesManager().load(api);
             if (provider == null) return false;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+        return debit(api, provider, player, price);
+    }
+
+    private static boolean debit(Class<?> api, Object provider, Player player, int price) {
+        java.lang.reflect.Method withdraw;
+        java.lang.reflect.Method successful;
+        try {
             withdraw = api.getMethod("withdrawPlayer", OfflinePlayer.class, double.class);
+            // VaultAPI EconomyResponse exposes transactionSuccess() as a boolean method.
             successful = withdraw.getReturnType().getMethod("transactionSuccess");
+            if (successful.getReturnType() != boolean.class) return false;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             return false;
         }

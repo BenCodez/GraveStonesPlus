@@ -25,6 +25,10 @@ public final class TestAccess {
             throw new AssertionError(failure.getCause());
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
+    public static boolean debit(Class<?> api, Object provider, org.bukkit.entity.Player player, int price) {
+        return (boolean) invoke("pluginhandles.RecoveryFee", null, "debit",
+                new Class<?>[]{Class.class, Object.class, org.bukkit.entity.Player.class, int.class}, api, provider, player, price);
+    }
     public static String merge(String source, List<Map<String, Object>> active, List<Map<String, Object>> broken) {
         return (String) invoke("storage.StartupGraveDocument", null, "merge",
                 new Class<?>[]{String.class, List.class, List.class}, source, active, broken);
@@ -59,6 +63,9 @@ public final class TestAccess {
     }
     public static void write(GravesMySQLTable table, String method, GravesConfig record, boolean broken) {
         invoke("storage.GravesMySQLTable", table, method, new Class<?>[]{GravesConfig.class, boolean.class}, record, broken);
+    }
+    public static java.util.List<?> withheld(Object backend) {
+        return (java.util.List<?>) invoke("storage.FlatFileGraveStorageBackend", backend, "withheldMarkers", new Class<?>[0]);
     }
     public static void deferred(Object source, boolean broken) {
         invoke(source instanceof GravesMySQLTable ? "storage.GravesMySQLTable" : "storage.MySQLGraveStorageBackend",

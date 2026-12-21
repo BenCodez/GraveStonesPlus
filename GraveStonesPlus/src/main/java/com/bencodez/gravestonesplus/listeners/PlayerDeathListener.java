@@ -291,6 +291,7 @@ public class PlayerDeathListener implements Listener {
         }
         boolean accepted = false;
         try {
+            if (!handoff.prepareCapture()) return;
             if (!handoff.hasSqlDeath() && handoff.priorGraves() >= record.creationLimit(plugin.getConfigFile().getGraveLimit())) {
                 Grave oldest = handoff.replacement();
                 if (oldest != null) {

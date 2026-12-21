@@ -32,10 +32,13 @@ class CodecCallerRetentionTest {
             ConfigurationSerialization.registerClass(GravesConfig.class);ConfigurationSerialization.registerClass(CodecRecordFixture.StoredItem.class);
             Path path=directory.resolve("mixed.yml");
             doAnswer(call->{yaml.set(call.getArgument(0),call.getArgument(1));yaml.save(path.toFile());return null;}).when(location).setValue(anyString(),any());
-            yaml.save(path.toFile());
+            doReturn(path.toFile()).when(location).getdFile();
+            location.setGrave(List.of());
+            location.saveSnapshot(List.of(), List.of());
+            var restarted=new YamlConfiguration();restarted.load(path.toFile());
+            yaml.set("graves", "invalid section");
             assertThrows(IllegalStateException.class, () -> location.setGrave(List.of()));
             assertThrows(IllegalStateException.class, () -> location.saveSnapshot(List.of(), List.of()));
-            var restarted=new YamlConfiguration();restarted.load(path.toFile());
             var stored=(GravesConfig)restarted.getList("graves").getFirst();assertTrue(stored.hasUnreadableItems());
             assertEquals(raw.get("ItemsEncoded"),stored.serialize().get("ItemsEncoded"));assertEquals(raw.get("Items"),stored.serialize().get("Items"));
         }

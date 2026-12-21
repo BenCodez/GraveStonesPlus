@@ -151,6 +151,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 		if (storageManager.isMySQL()) {
 			storageManager.upsertGrave(grave.getGravesConfig(), false);
 		} else {
+            storageManager.flatDeathPublished(grave.getGravesConfig());
 			storageManager.saveGravesFromObjects(graves);
 		}
 	}
@@ -164,6 +165,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
             removeGrave(grave, admitted);
         } else {
             moveToBroken(grave);
+            storageManager.flatDeathPublished(grave.getGravesConfig());
             storageManager.saveBrokenGravesFromObjects(brokenGraves);
             storageManager.saveGravesFromObjects(graves);
         }
@@ -201,6 +203,9 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 		}
 
         if (storageManager.isMySQL()) return grave.recreateAsync(actor, createMarker);
+        if (grave.getGravesConfig().hasUnreadableItems() || containsByKey(graves, grave)
+                || storageManager.conflictsWithActive(grave.getGravesConfig()))
+            return java.util.concurrent.CompletableFuture.completedFuture(false);
         var completion = grave.recreateAsync(actor, createMarker).thenCompose(restored -> {
         if (!restored) return java.util.concurrent.CompletableFuture.completedFuture(false);
 		if (!containsByKey(graves, grave)) {

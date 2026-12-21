@@ -535,7 +535,9 @@ public class GravesMySQLTable extends AbstractSqlTable {
             // An incomplete read is unknown, not a successful empty restoration.
             throw new java.util.concurrent.CompletionException(failure);
         }
-        return rows.stream().<java.util.function.Supplier<GravesConfig>>map(row -> () -> {
+        return rows.stream().<java.util.function.Supplier<GravesConfig>>map(row -> new DeferredRow(
+                broken || row.destroyed() ? null : new WithheldMarker(row.player(), row.time(), row.world(),
+                        row.x(), row.y(), row.z(), GravesConfig.normalizeDisplayType(row.type(), row.display())), () -> {
             World world = Bukkit.getWorld(row.world());
             HashMap<Integer, ItemStack> items;
             try { items = decodeItemsSafe(row.items()); }
@@ -548,7 +550,11 @@ public class GravesMySQLTable extends AbstractSqlTable {
                     row.exp(), safeString(row.death()), row.time(), row.destroyed(), row.destroyedTime(),
                     row.display(), row.interact(), row.type());
             record.setWorldId(row.world()); return record;
-        }).toList();
+        })).toList();
+    }
+    record DeferredRow(WithheldMarker marker, java.util.function.Supplier<GravesConfig> decode)
+            implements java.util.function.Supplier<GravesConfig> {
+        @Override public GravesConfig get() { return decode.get(); }
     }
     private record StoredGrave(UUID player, UUID world, int x, int y, int z, String items, String name,
             String death, long time, int exp, boolean destroyed, long destroyedTime,

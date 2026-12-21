@@ -10,7 +10,7 @@ import threading
 import time
 
 from client import play
-from prepare import ROOT
+from prepare import ROOT, download
 
 
 def fixture(directory):
@@ -22,7 +22,7 @@ def fixture(directory):
     config = Path("GraveStonesPlus/src/main/resources/Config.yml").read_text()
     marker = {"head": "PLAYER_HEAD", "display": "DISPLAY_ENTITY"}.get(directory.name, "CHEST")
     if marker != "CHEST":
-        shutil.copy("GraveStonesPlus/target/PlaceholderAPI.jar", plugins)
+        shutil.copy(ROOT / "PlaceholderAPI.jar", plugins)
     config = config.replace("GraveDisplayType: PLAYER_HEAD", "GraveDisplayType: " + marker)
     config = config.replace("RequireInventorySpace: false", "RequireInventorySpace: true")
     if directory.name == "paid":
@@ -178,6 +178,14 @@ if __name__ == "__main__":
             boot(work, case + "-" + phase)
         sys.exit(0)
     if case == "markers":
+        # The Maven compile dependency omits bStats. Use the installable 2.12.3 release.
+        release = download("https://api.modrinth.com/v2/version/pIvQcXW8")
+        if release["project_id"] != "lKEzGugV" or release["version_number"] != "2.12.3":
+            raise RuntimeError("Unexpected PlaceholderAPI release")
+        jar, = [entry for entry in release["files"] if entry["primary"]]
+        if not jar["url"].startswith("https://cdn.modrinth.com/data/lKEzGugV/versions/pIvQcXW8/"):
+            raise RuntimeError("Unexpected PlaceholderAPI artifact")
+        download(jar["url"], ROOT / "PlaceholderAPI.jar", ("sha512", jar["hashes"]["sha512"]))
         for kind in ("head", "display"):
             fixture(ROOT / kind)
             boot(ROOT / kind, kind + "-death")

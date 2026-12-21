@@ -40,15 +40,12 @@ jobs:
       - name: Compile isolated test plugin
         run: bash ci/live/compile.sh
       - run: cp "$RUNNER_TEMP/graves-live/"{LiveProbe,ProbeEconomy}.jar GraveStonesPlus/target/
-      - name: Stage the provided PlaceholderAPI dependency for marker tests
-        run: cp ~/.m2/repository/me/clip/placeholderapi/2.12.3/placeholderapi-2.12.3.jar GraveStonesPlus/target/PlaceholderAPI.jar
       - uses: actions/upload-artifact@v4
         with:
           name: tested-plugins
           path: |
             GraveStonesPlus/target/GraveStonesPlus.jar
             GraveStonesPlus/target/LiveProbe.jar
-            GraveStonesPlus/target/PlaceholderAPI.jar
             GraveStonesPlus/target/ProbeEconomy.jar
           if-no-files-found: error
           retention-days: 1

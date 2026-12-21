@@ -43,7 +43,7 @@ public final class LiveProbe extends JavaPlugin implements Listener {
 
     @EventHandler public void join(PlayerJoinEvent event) {
         Player player = event.getPlayer();
-        later(player, 60, () -> {
+        later(player, 6, () -> {
             require(plugin.getStorageManager().isMySQL() == scenario.startsWith("mysql"), "storage mismatch");
             if (scenario.endsWith("-death")) {
                 require(plugin.getGraves(player).isEmpty(), "dirty fixture");
@@ -61,18 +61,38 @@ public final class LiveProbe extends JavaPlugin implements Listener {
                             "unexpected cancellation result " + result + " " + error);
                     require(cancelled && checkRecord(player) == grave, "cancelled claim changed grave");
                     require(player.getInventory().isEmpty() && player.getTotalExperience() == 0, "cancelled payout");
-                    var first = grave.claimAsync(player);
-                    var duplicate = grave.claimAsync(player);
-                    first.thenCombine(duplicate, (one, two) -> one.name() + "/" + two.name())
-                            .whenComplete((outcome, failure) -> later(player, 2, () -> {
-                                require(failure == null && java.util.Set.of("COMPLETED/DENIED", "DENIED/COMPLETED",
-                                        "COMPLETED/HELD", "HELD/COMPLETED").contains(outcome),
-                                        "claim results " + outcome + " " + failure);
-                                checkPaid(player);
-                            }));
+                    checkFullInventory(player, grave);
                 }));
             } else checkPaid(player);
         });
+    }
+
+    private void checkFullInventory(Player player, Grave grave) {
+        require(plugin.getConfigFile().isRequireInventorySpace(), "preflight setting missing");
+        for (int slot = 0; slot < 36; slot++) {
+            player.getInventory().setItem(slot, new ItemStack(Material.COBBLESTONE, 64));
+        }
+        grave.claimAsync(player).whenComplete((result, error) -> later(player, 2, () -> {
+            require(error == null && result == com.bencodez.gravestonesplus.graves.ClaimResult.DENIED,
+                    "full inventory result " + result + " " + error);
+            require(checkRecord(player) == grave && player.getTotalExperience() == 0, "partial payout");
+            require(player.getInventory().getHelmet() == null
+                    && player.getInventory().getItemInOffHand().getType().isAir(), "premature equipment");
+            for (int slot = 0; slot < 36; slot++) {
+                require(new ItemStack(Material.COBBLESTONE, 64).equals(player.getInventory().getItem(slot)),
+                        "changed full slot " + slot);
+            }
+            player.getInventory().clear();
+            var first = grave.claimAsync(player);
+            var duplicate = grave.claimAsync(player);
+            first.thenCombine(duplicate, (one, two) -> one.name() + "/" + two.name())
+                    .whenComplete((outcome, failure) -> later(player, 2, () -> {
+                        require(failure == null && java.util.Set.of("COMPLETED/DENIED", "DENIED/COMPLETED",
+                                "COMPLETED/HELD", "HELD/COMPLETED").contains(outcome),
+                                "claim results " + outcome + " " + failure);
+                        checkPaid(player);
+                    }));
+        }));
     }
 
     @EventHandler(priority = EventPriority.LOWEST) public void death(PlayerDeathEvent event) {

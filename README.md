@@ -309,3 +309,24 @@ before grave admission, limit eviction, or consumption of drops and XP.
 `getTarget()` gives a defensive copy. Cancellation leaves native death handling
 intact. The event covers ordinary death placement only. Admin generation and
 restoration are separate paths. Use `GraveClaimEvent` for recovery policy.
+
+### Offline flatfile export for MySQL
+
+Stop the server, back up the entire plugin folder and database, and reconcile
+pending claims first. Keep the claim archive, access files and journals together
+with the original world data. Use Python 3 and PyYAML 6.0.3 on a copy.
+
+```sh
+python3 tools/graves_to_mysql.py Graves.yml
+python3 tools/graves_to_mysql.py Graves.yml --output graves.sql
+```
+
+The first command validates record structure. The second creates a new SQL file.
+The tool never connects to a database. It requires modern ItemsEncoded records,
+checks the stream header and copies the payload without decoding Bukkit objects.
+It cannot diagnose internal item corruption. Legacy item maps must first be
+resaved with a compatible plugin. Inspect the output and import only into a
+fresh, empty plugin-created InnoDB table named gravestones_graves on a staging
+database. The single insert must fit max_allowed_packet. Check counts, XP,
+equipment and a claim across restart on staging before switching storage.
+Keep the source server offline throughout a cutover to prevent duplicate claims.

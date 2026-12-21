@@ -134,6 +134,29 @@ def boot(directory, scenario):
 if __name__ == "__main__":
     case = sys.argv[1]
     work = ROOT / case
+    if case == "mysql-migrated":
+        # Reuse the stopped pre-claim world, player data, and ledger. Only SQL
+        # may supply the grave. A fallback to the source YAML must fail.
+        folder = work / "plugins" / "GraveStonesPlus"
+        source, = folder.rglob("Graves.yml")
+        source.rename(ROOT / "unused-source.yml")
+        config = folder / "Config.yml"
+        text = Path("GraveStonesPlus/src/main/resources/Config.yml").read_text()
+        text = text.replace("GraveDisplayType: PLAYER_HEAD", "GraveDisplayType: CHEST")
+        text = text.replace("RequireInventorySpace: false", "RequireInventorySpace: true")
+        text = text.replace("DataStorage: FLATFILE", "DataStorage: MYSQL")
+        text = text.replace('Password: ""', 'Password: "root"')
+        text = text.replace('Database: "gravestones"', 'Database: "migration"')
+        if 'Database: "migration"' not in text:
+            raise RuntimeError("Migration database not selected")
+        config.write_text(text)
+        for phase in ("claim", "verify"):
+            boot(work, case + "-" + phase)
+        sys.exit(0)
     fixture(work)
     for phase in ("death", "claim", "verify"):
         boot(work, case + "-" + phase)
+        if case == "flatfile" and phase == "death" and (ROOT / "platform").read_text().strip() == "paper":
+            shutil.copytree(work, ROOT / "mysql-migrated")
+            source, = (work / "plugins" / "GraveStonesPlus").rglob("Graves.yml")
+            shutil.copy(source, ROOT / "before-claim.yml")

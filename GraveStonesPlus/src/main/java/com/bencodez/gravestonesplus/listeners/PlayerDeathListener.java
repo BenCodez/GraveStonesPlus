@@ -74,6 +74,8 @@ public class PlayerDeathListener implements Listener {
 	public void onPlayerDeath(PlayerDeathEvent event) {
         final UUID playerId = event.getEntity().getUniqueId();
         deathItems.computeIfPresent(playerId, (id, previous) -> new KeptItems(previous));
+        final com.bencodez.gravestonesplus.storage.GraveStorageManager storage = plugin.getStorageManager();
+        if (!plugin.isEnabled() || storage == null || !storage.hasInitializedBackend()) return;
 		final Location deathLocation = event.getEntity().getLocation();
 		if (plugin.getConfigFile().getDisabledWorlds().contains(deathLocation.getWorld().getName())) {
 			plugin.debug("Graves in " + deathLocation.getWorld().getName() + " are disabled");
@@ -256,6 +258,7 @@ public class PlayerDeathListener implements Listener {
         }
         boolean accepted = false;
         try {
+            if (!handoff.prepareCapture()) return;
             if (!handoff.hasSqlDeath() && handoff.priorGraves() >= plugin.getConfigFile().getGraveLimit()) {
                 Grave oldest = handoff.replacement();
                 if (oldest != null) {

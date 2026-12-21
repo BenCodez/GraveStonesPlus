@@ -151,6 +151,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 		if (storageManager.isMySQL()) {
 			storageManager.upsertGrave(grave.getGravesConfig(), false);
 		} else {
+            storageManager.flatDeathPublished(grave.getGravesConfig());
 			storageManager.saveGravesFromObjects(graves);
 		}
 	}
@@ -164,6 +165,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
             removeGrave(grave, admitted);
         } else {
             moveToBroken(grave);
+            storageManager.flatDeathPublished(grave.getGravesConfig());
             storageManager.saveBrokenGravesFromObjects(brokenGraves);
             storageManager.saveGravesFromObjects(graves);
         }

@@ -23,12 +23,19 @@ public final class GraveCreationTask implements Runnable {
         task.recipient = recipient; return task;
     }
     private org.bukkit.entity.Player recipient;
+    private com.bencodez.gravestonesplus.storage.GraveStorageManager.FlatDeath flatDeath;
+    public boolean prepareCapture() {
+        if (sqlDeath != null) return true;
+        if (phase.get() != PREPARING || !plugin.isEnabled()) return false;
+        if (flatDeath == null && plugin.getStorageManager() != null)
+            flatDeath = plugin.getStorageManager().prepareFlatDeath(record);
+        return flatDeath != null;
+    }
     public boolean capture(Runnable nativeMutation) {
         if (sqlDeath != null) {
             if (!sqlDeath.capture(nativeMutation)) return false;
         } else {
-            if (phase.get() != PREPARING || !plugin.isEnabled()) return false;
-            nativeMutation.run();
+            if (!prepareCapture() || !flatDeath.capture(nativeMutation)) return false;
         }
         accept(); return true;
     }
@@ -80,6 +87,7 @@ public final class GraveCreationTask implements Runnable {
     public void cancel() {
         phase.set(FINISHED);
         if (sqlDeath != null) sqlDeath.run();
+        if (flatDeath != null) flatDeath.close();
         if (restoration != null) restoration.releaseCreation(record);
         var current = task.getAndSet(null);
         if (current != null) try { current.cancel(); }

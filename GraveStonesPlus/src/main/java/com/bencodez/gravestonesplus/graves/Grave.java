@@ -1075,6 +1075,7 @@ public class Grave {
 
 	public void claim(final Player player) {
         if (remove || gravesConfig.isDestroyed() || gravesConfig.hasUnreadableItems() || !claiming.compareAndSet(false, true)) return;
+        if (remove || gravesConfig.isDestroyed()) { claiming.set(false); return; }
 		// Fire claim event (sync). Claim is initiated from sync events/listeners.
 		GraveClaimEvent claimEvent = new GraveClaimEvent(this, player, isOwner(player));
 		callEventSync(claimEvent);
@@ -1189,6 +1190,8 @@ public class Grave {
 						Runnable cleanup = () -> {
                             removeHologramsAround();
                             removeGrave(GraveRemoveReason.CLAIMED);
+                            // Only release the in-flight guard once removal has fully committed.
+                            if (remove && gravesConfig.isDestroyed()) claiming.set(false);
                         };
                         if (regionServer()) plugin.getBukkitScheduler().runTask(plugin, cleanup, gravesConfig.getLocation());
                         else cleanup.run();

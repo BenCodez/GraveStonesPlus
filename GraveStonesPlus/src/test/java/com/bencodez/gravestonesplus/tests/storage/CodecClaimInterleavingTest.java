@@ -67,6 +67,12 @@ class CodecClaimInterleavingTest {
                 locations.setGrave(List.of());assertTrue(locations.loadGraves().isEmpty(),"repairing/removing the companion must not expose another payout");
             }
             verify(plugin.getUserManager().getUser(actor),times(1)).giveExp(17);
+            grave.claim(actor);
+            verify(plugin.getUserManager().getUser(actor),times(1)).giveExp(17);
+            doNothing().when(grave).createGrave();
+            grave.createBrokenGrave();
+            verify(grave).createGrave();
+            assertFalse(healthy.isDestroyed());
         }
     }
 }

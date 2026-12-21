@@ -572,7 +572,14 @@ class GraveActionsTest {
             doCallRealMethod().when(h.plugin).recreateBrokenGrave(any());
             doCallRealMethod().when(h.plugin).recreateBrokenGrave(any(), any());
             doCallRealMethod().when(h.plugin).recreateBrokenGrave(any(), any(), anyBoolean());
+            var marker = mock(org.bukkit.block.Block.class); var chunk = mock(Chunk.class);
+            when(marker.getChunk()).thenReturn(chunk); when(chunk.isForceLoaded()).thenReturn(true);
+            when(chunk.getPersistentDataContainer()).thenReturn(mock(org.bukkit.persistence.PersistentDataContainer.class));
+            when(h.world.getBlockAt(any(Location.class))).thenReturn(marker);
             h.plugin.recreateBrokenGrave(h.grave); h.drain(); h.regionWork.remove().run();
+            h.drain();
+            assertTrue(h.active.isEmpty());
+            h.regionWork.remove().run(); h.drain();
             assertEquals(0, h.grave.getExpiryDeadline()); assertTrue(h.plugin.canTrack(h.grave, h.owner));
             h.grave.claim(h.owner); h.drain(); verify(h.owner).giveExp(17);
         }

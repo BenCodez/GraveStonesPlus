@@ -186,7 +186,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
      * guarantee changed state before return; await the future overload instead.
      */
 	public void recreateBrokenGrave(Grave grave) {
-		recreateBrokenGrave(grave, null);
+		if (grave != null && grave.isRemove()) grave.createBrokenGrave();
 	}
 
     public java.util.concurrent.CompletableFuture<Boolean> recreateBrokenGrave(Grave grave, Player actor) {

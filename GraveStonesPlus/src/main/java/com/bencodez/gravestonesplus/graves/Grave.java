@@ -950,6 +950,21 @@ public class Grave {
     /** Render on the viewer's entity owner; navigation lore snapshots their current position. */
     public BInventoryButton getNavigationGUIItem(Player viewer) { return guiItem(true, viewer); }
     public BInventoryButton getGUIItem() { return guiItem(false, null); }
+    /** Compatibility entry point on the grave region. Use the restoration index for retries. */
+    public boolean recoverMissingMarker() {
+        if (remove || gravesConfig.isDestroyed()) return false;
+        if (isValid()) return true;
+        Material material = gravesConfig.getLocation().getBlock().getType();
+        if (material != Material.AIR && material != Material.CAVE_AIR && material != Material.VOID_AIR
+                && material != Material.WATER && material != Material.LAVA) return false;
+        var restoration = plugin.getGraveRestoration();
+        if (restoration == null) return false;
+        restoration.retainMarkerRepair(this);
+        if (!restoration.hasPending(GraveIdentity.of(gravesConfig))) return false;
+        restoration.retry();
+        return true;
+    }
+
     private ItemBuilder recoveryMenuIcon() {
         return plugin.getConfigFile().getGraveDisplayTypeEnum() == GraveDisplayType.CHEST
                 ? new ItemBuilder(Material.CHEST)

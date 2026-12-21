@@ -292,3 +292,11 @@ With PlaceholderAPI installed, online players get a snapshot every two seconds.
 `%gravestonesplus_nearest%`, `%gravestonesplus_distance%` and `%gravestonesplus_expiry%`
 show the closest personal grave in this world as XYZ, rounded blocks and seconds
 remaining. Unavailable values and unlimited expiry are blank.
+
+### Search grave records
+
+Operators with `GraveStonesPlus.Diagnose` can use
+`/gsp search <name|uuid|*> <active|history|blocked>` to list the ten newest matches.
+For example, `/gsp search * blocked` shows indexed graves with a ledger hold or
+incomplete identity. Records still waiting for storage restoration are outside this
+search. The command reads metadata only and never loads chunks or grants recovery.

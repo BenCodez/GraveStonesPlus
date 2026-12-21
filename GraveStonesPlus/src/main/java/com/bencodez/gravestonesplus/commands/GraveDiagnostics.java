@@ -21,6 +21,38 @@ public final class GraveDiagnostics {
                 .limit(limit).toList();
     }
 
+    public static void search(GraveStonesPlus plugin, CommandSender sender, String owner, String state) {
+        if (!sender.hasPermission("GraveStonesPlus.Diagnose")) return;
+        String mode = state.toLowerCase(java.util.Locale.ROOT);
+        if (!List.of("active", "history", "blocked").contains(mode)) {
+            sender.sendMessage("/gsp search <player|*> <active|history|blocked>");
+            return;
+        }
+        List<Grave> active = mode.equals("history") ? List.of() : plugin.activeGraveSnapshot();
+        List<Grave> history = mode.equals("active") ? List.of() : plugin.brokenGraveSnapshot();
+        List<Grave> matches = Stream.concat(active.stream(), history.stream())
+                .filter(grave -> "*".equals(owner) || grave.isOwner(owner)
+                        || owner.equalsIgnoreCase(String.valueOf(grave.getGravesConfig().getUuid())))
+                .filter(grave -> !mode.equals("blocked") || blocked(plugin, grave))
+                .sorted(Comparator.comparingLong((Grave grave) -> grave.getGravesConfig().getTime()).reversed())
+                .limit(10).toList();
+        if (matches.isEmpty()) sender.sendMessage("No matching graves");
+        for (Grave grave : matches) {
+            Location point = grave.getGravesConfig().getLocation();
+            String position = point == null ? "unknown position" : grave.getGravesConfig().getWorldId()
+                    + " (" + point.getBlockX() + "," + point.getBlockY() + "," + point.getBlockZ() + ")";
+            sender.sendMessage(grave.getGravesConfig().getPlayerName() + " | " + position
+                    + " | " + java.time.Instant.ofEpochMilli(grave.getGravesConfig().getTime())
+                    + " | XP " + grave.getGravesConfig().getExp()
+                    + (blocked(plugin, grave) ? " | recovery blocked" : ""));
+        }
+    }
+
+    private static boolean blocked(GraveStonesPlus plugin, Grave grave) {
+        String id = GraveIdentity.of(grave.getGravesConfig());
+        return id == null || plugin.getGraveClaimLedger().isBlocked(id);
+    }
+
     public static void report(GraveStonesPlus plugin, CommandSender sender, String owner) {
         List<Grave> active = plugin.activeGraveSnapshot();
         List<Grave> broken = plugin.brokenGraveSnapshot();
@@ -30,8 +62,7 @@ public final class GraveDiagnostics {
         List<Grave> matches = recent(active, broken, owner, 10);
         if (matches.isEmpty()) sender.sendMessage("No records found for " + owner);
         for (Grave grave : matches) {
-            String id = GraveIdentity.of(grave.getGravesConfig());
-            boolean blocked = id == null || plugin.getGraveClaimLedger().isBlocked(id);
+            boolean blocked = blocked(plugin, grave);
             String status = grave.isRemove() || grave.getGravesConfig().isDestroyed() ? "history" : "active";
             Location location = grave.getGravesConfig().getLocation();
             String line = status + " | " + grave.getLocationDescription()

@@ -95,6 +95,17 @@ class SelectedCommandDispatchTest {
         }
         void resetReadCounts() { targetReads = 0; inventoryReads = 0; locationReads = 0; worldReads = 0; }
     }
+    @Test void searchPreservesOfflineNamesInsteadOfMatchingOnlinePrefixes() throws Exception {
+        try (var h = new GraveActionsTest.Harness()) {
+            var commands = new Commands(h);
+            var grave = mock(com.bencodez.gravestonesplus.graves.Grave.class, RETURNS_DEEP_STUBS);
+            when(h.plugin.activeGraveSnapshot()).thenReturn(List.of(grave));
+            commands.dispatch("Search", "Ale", "active");
+            h.drain();
+            verify(grave).isOwner("Ale");
+            verify(grave, never()).isOwner("Alex");
+        }
+    }
     @Test void actualGravesDispatcherDefersNavigationRenderingAndInventoryToThePlayerOwner() throws Exception {
         try (var h = new GraveActionsTest.Harness();
                 var builders = mockConstruction(com.bencodez.advancedcore.api.item.ItemBuilder.class, withSettings().defaultAnswer(RETURNS_SELF))) {

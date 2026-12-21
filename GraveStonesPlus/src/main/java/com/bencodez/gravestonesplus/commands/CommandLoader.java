@@ -68,12 +68,19 @@ public class CommandLoader {
 	}
 
 	public void loadCommands() {
-        for (String[] syntax : List.of(new String[]{"Diagnose"}, new String[]{"Diagnose", "(Player)"})) {
+        TabCompleteHandler.getInstance().addTabCompleteOption("(GraveOwner)", "*");
+        TabCompleteHandler.getInstance().addTabCompleteOption("(GraveState)", "active", "history", "blocked");
+        for (String[] syntax : List.of(new String[]{"Diagnose"}, new String[]{"Diagnose", "(GraveHelper)"},
+                new String[]{"Search", "(GraveOwner)", "(GraveState)"})) {
             plugin.getCommands().add(new CommandHandler(plugin, syntax, "GraveStonesPlus.Diagnose",
                     "Inspect storage and up to ten recent graves without loading chunks") {
                 @Override public void execute(CommandSender sender, String[] args) {
                     String filter = args.length > 1 ? args[1] : null;
-                    Runnable report = () -> GraveDiagnostics.report(plugin, sender, filter);
+                    String state = args.length > 2 ? args[2] : null;
+                    Runnable report = () -> {
+                        if (state == null) GraveDiagnostics.report(plugin, sender, filter);
+                        else GraveDiagnostics.search(plugin, sender, filter, state);
+                    };
                     if (sender instanceof Player player) ownerDispatch(player, "GraveStonesPlus.Diagnose").accept(report);
                     else plugin.getBukkitScheduler().runTask(plugin, () -> {
                         if (plugin.isEnabled() && sender.hasPermission("GraveStonesPlus.Diagnose")) report.run();
@@ -81,7 +88,7 @@ public class CommandLoader {
                 }
             });
         }
-        plugin.getCommands().add(new CommandHandler(plugin, new String[]{"History", "(Player)"},
+        plugin.getCommands().add(new CommandHandler(plugin, new String[]{"History", "(GraveHelper)"},
                 "GraveStonesPlus.AllBrokenGraves.Player", "Browse recent grave history by player", false) {
             @Override public void execute(CommandSender sender, String[] args) {
                 if (!(sender instanceof Player player)) return;

@@ -67,6 +67,16 @@ class DeathRejectionTest {
         try { f.listener.onPlayerDeath(f.event); } catch (IllegalStateException expected) { }
         f.assertNativePreserved();
     }
+    @Test void earlyLocationCallbackLeavesNativeDropsAndExperience() {
+        Fixture f = new Fixture();
+        var scheduler = f.plugin.getBukkitScheduler();
+        doAnswer(call -> {
+            ((Runnable) call.getArgument(1)).run();
+            return null;
+        }).when(scheduler).runTaskLater(eq(f.plugin), any(Runnable.class), eq(2L), any(Location.class));
+        f.listener.onPlayerDeath(f.event);
+        f.assertNativePreserved();
+    }
     @Test void schedulerRejectionPreservesNativeRewards() {
         Fixture f = new Fixture();
         var scheduler = f.plugin.getBukkitScheduler();

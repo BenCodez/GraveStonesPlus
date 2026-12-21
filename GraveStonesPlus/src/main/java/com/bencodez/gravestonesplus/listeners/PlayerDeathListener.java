@@ -213,8 +213,8 @@ public class PlayerDeathListener implements Listener {
 		plugin.getBukkitScheduler().runTaskLater(plugin, new Runnable() {
 			@Override
 			public void run() {
-				if (!captured.get() || !creationStarted.compareAndSet(false, true)) {
-					return;
+				synchronized (captured) {
+                    if (!creationStarted.compareAndSet(false, true) || !captured.get()) return;
 				}
 				grave.loadChunk(false);
 
@@ -240,6 +240,7 @@ public class PlayerDeathListener implements Listener {
 			}
 		}, 2, emptyBlockFinal);
 
+        if (creationStarted.get()) return;
 		// Keep limit work on the death caller before retiring native rewards.
 		if (plugin.numberOfGraves(playerId) >= plugin.getConfigFile().getGraveLimit()) {
 			Grave oldest = plugin.getOldestGrave(playerId);
@@ -253,12 +254,14 @@ public class PlayerDeathListener implements Listener {
 		}
 
 		// Rejected scheduler submission leaves both native rewards and respawn state intact.
-		if (!keepItems.isEmpty()) {
-			deathItems.put(playerId, keepItems);
-		}
-		event.setDroppedExp(0);
-		event.getDrops().clear();
-		captured.set(true);
+        synchronized (captured) {
+            // A location callback can run before the death region finishes limit work.
+            if (creationStarted.get() || !plugin.isEnabled() || !plugin.getStorageManager().hasInitializedBackend()) return;
+            if (!keepItems.isEmpty()) deathItems.put(playerId, keepItems);
+            event.setDroppedExp(0);
+            event.getDrops().clear();
+            captured.set(true);
+        }
 
 	}
 

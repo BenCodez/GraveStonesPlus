@@ -207,6 +207,7 @@ public class Grave {
 	 * Creates the grave marker in the world based on the stored display type.
 	 */
 	public void createGrave() {
+        if (gravesConfig.hasUnreadableItems()) return;
 		createGrave(false);
 	}
 
@@ -452,6 +453,7 @@ public class Grave {
 	 * @param reason Removal reason
 	 */
 	public void removeGrave(final GraveRemoveReason reason) {
+        if (gravesConfig.hasUnreadableItems()) return;
 		// Always handle remove on main thread because timers call from async thread
 		if (!Bukkit.isPrimaryThread()) {
 			plugin.getBukkitScheduler().runTask(plugin, () -> {
@@ -517,6 +519,7 @@ public class Grave {
 		}
 
 		final long durationMillis = duration.getMillis();
+        if (gravesConfig.hasUnreadableItems()) return;
 		long deathTime = gravesConfig.getTime();
 		long expireTime = deathTime + durationMillis;
 		long delay = expireTime - System.currentTimeMillis();
@@ -622,6 +625,7 @@ public class Grave {
 	 * @return whether the marker is present or repair was scheduled
 	 */
 	public boolean recoverMissingMarker() {
+        if (gravesConfig.hasUnreadableItems()) return false;
 		if (remove || gravesConfig.isDestroyed()) {
 			return false;
 		}
@@ -693,8 +697,9 @@ public class Grave {
 			public void onClick(ClickEvent clickEvent) {
 				Grave grave = (Grave) getData("grave");
 				if (clickEvent.getClick().equals(ClickType.SHIFT_RIGHT)) {
-					plugin.recreateBrokenGrave(grave);
-					clickEvent.getWhoClicked().sendMessage(MessageAPI.colorize("&cGrave readded"));
+                    boolean admitted = plugin.tryRecreateBrokenGrave(grave);
+                    clickEvent.getWhoClicked().sendMessage(MessageAPI.colorize(admitted
+                            ? "&cGrave readded" : "&cGrave could not be readded"));
 				} else if (clickEvent.getClick().equals(ClickType.SHIFT_LEFT)) {
 					openGUIWithItems(clickEvent.getPlayer());
 				} else {
@@ -929,6 +934,7 @@ public class Grave {
 	}
 
 	public void createBrokenGrave() {
+        if (gravesConfig.hasUnreadableItems()) return;
 		remove = false;
 		lastClick = 0;
 		gravesConfig.setDestroyed(false);
@@ -938,6 +944,7 @@ public class Grave {
 	}
 
 	public void dropItemsOnGround(Player p) {
+        if (gravesConfig.hasUnreadableItems()) return;
 		Location loc = getGravesConfig().getLocation();
 		ArrayList<ItemStack> items = new ArrayList<ItemStack>(getGravesConfig().getItems().values());
 		int chance = plugin.getConfigFile().getPercentageDrops();
@@ -1046,6 +1053,7 @@ public class Grave {
 	}
 
 	public void claim(final Player player) {
+        if (gravesConfig.hasUnreadableItems()) return;
 		// Fire claim event (sync). Claim is initiated from sync events/listeners.
 		GraveClaimEvent claimEvent = new GraveClaimEvent(this, player, isOwner(player));
 		callEventSync(claimEvent);

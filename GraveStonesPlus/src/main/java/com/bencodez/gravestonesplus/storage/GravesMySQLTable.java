@@ -306,7 +306,12 @@ public class GravesMySQLTable extends AbstractSqlTable {
 
 					Location loc = new Location(world, rs.getInt("x"), rs.getInt("y"), rs.getInt("z"));
 
-					HashMap<Integer, ItemStack> items = decodeItemsSafe(rs.getString("items_encoded"));
+					HashMap<Integer, ItemStack> items;
+                    try { items = decodeItemsSafe(rs.getString("items_encoded")); }
+                    catch (RuntimeException invalid) {
+                        // Keep the original SQL row untouched; other readable rows remain loadable.
+                        continue;
+                    }
 
 					String playerName = rs.getString("player_name");
 					String deathMessage = rs.getString("death_message");
@@ -381,7 +386,7 @@ public class GravesMySQLTable extends AbstractSqlTable {
 		try {
 			return InventorySerializer.encode(items);
 		} catch (IOException e) {
-			return "";
+			throw new java.io.UncheckedIOException("Refusing to overwrite grave inventory", e);
 		}
 	}
 
@@ -389,7 +394,7 @@ public class GravesMySQLTable extends AbstractSqlTable {
 		try {
 			return InventorySerializer.decode(encoded);
 		} catch (IOException e) {
-			return new HashMap<Integer, ItemStack>();
+			throw new java.io.UncheckedIOException("Stored grave inventory is unavailable", e);
 		}
 	}
 }

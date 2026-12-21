@@ -112,18 +112,31 @@ final class FeatureChecks implements Listener {
         permissions.setPermission("gravestonesplus.limit.live", true);
         require(DeathPolicy.limit(config, world, 10, p::hasPermission) == 7, "permission limit");
         try {
-            for (String rule : List.of("DROP", "KEEP", "DENIED", "VETO")) {
-                var drops = new ArrayList<>(List.of(item.clone(), new ItemStack(Material.COAL)));
+            for (String rule : List.of("DROP", "AMBIGUOUS", "KEEP", "DENIED", "VETO")) {
+                boolean ambiguous = rule.equals("AMBIGUOUS");
+                var expected = new ArrayList<ItemStack>();
+                for (ItemStack slot : inventory.getContents()) {
+                    if (slot != null && !slot.getType().isAir() && (!ambiguous || slot.getType() == Material.DIAMOND))
+                        expected.add(slot.clone());
+                }
+                require(expected.size() == (ambiguous ? 1 : 3), "death fixture inventory");
+                expected.add(new ItemStack(Material.COAL));
+                var drops = new ArrayList<ItemStack>();
+                for (ItemStack stack : expected) drops.add(stack.clone());
                 var event = new PlayerDeathEvent(p, DamageSource.builder(DamageType.GENERIC).build(), drops, 9, "probe");
-                config.set(path + ".DeathCauses.CUSTOM", rule.equals("KEEP") || rule.equals("DROP") ? rule : "GRAVE");
+                String cause = p.getLastDamageCause() == null ? "CUSTOM" : p.getLastDamageCause().getCause().name();
+                config.set(path + ".DeathCauses." + cause, switch (rule) {
+                    case "AMBIGUOUS", "KEEP" -> "KEEP";
+                    case "DROP" -> "DROP";
+                    default -> "GRAVE";
+                });
                 permissions.setPermission("GraveStonesPlus.AllowGrave", !rule.equals("DENIED"));
                 veto = rule.equals("VETO");
                 listener.onPlayerDeath(event);
                 boolean kept = rule.equals("KEEP");
                 require(event.getKeepInventory() == kept && event.getKeepLevel() == kept
                         && event.getDroppedExp() == (kept ? 0 : 9), "death policy " + rule);
-                require(drops.equals(kept ? List.of(new ItemStack(Material.COAL)) :
-                        List.of(item, new ItemStack(Material.COAL))), "native drops " + rule);
+                require(event.getDrops().equals(kept ? List.of(new ItemStack(Material.COAL)) : expected), "native drops " + rule);
             }
             require(vetoed && plugin.getGraves(p).isEmpty(), "placement veto");
         } finally {
@@ -319,8 +332,7 @@ final class FeatureChecks implements Listener {
         long deadline = grave.getExpiryDeadline();
         grave.checkTimeLimit("invalid");
         require(deadline > System.currentTimeMillis() && grave.getExpiryDeadline() == deadline, "timer replacement");
-        probe.later(p, 3, () -> {
-            placeholders(p, grave);
+        placeholders(p, grave, 10, () -> {
             grave.removeGrave(GraveRemoveReason.ADMIN_REMOVED);
             probe.later(p, 2, () -> {
                 require(!plugin.isLiveGrave(grave) && plugin.getBrokenGraves(p).contains(grave), "manual removal");
@@ -340,7 +352,7 @@ final class FeatureChecks implements Listener {
         });
     }
 
-    private void placeholders(Player p, Grave grave) {
+    private void placeholders(Player p, Grave grave, int retries, Runnable ready) {
         var papi = Bukkit.getPluginManager().getPlugin("PlaceholderAPI");
         require(papi != null && papi.isEnabled(), "PlaceholderAPI unavailable");
         try {
@@ -349,12 +361,18 @@ final class FeatureChecks implements Listener {
             var result = (String) method.invoke(null, p, "%gravestonesplus_count%|%gravestonesplus_nearest%|"
                     + "%gravestonesplus_distance%|%gravestonesplus_expiry%|%gravestonesplus_last_death%");
             var fields = result.split("[|]", -1);
+            // PlaceholderAPI reads the last published snapshot, refreshed every 40 ticks.
+            if (fields.length == 5 && fields[3].isBlank() && retries > 0) {
+                probe.later(p, 1, () -> placeholders(p, grave, retries - 1, ready));
+                return;
+            }
             var point = grave.getGravesConfig().getLocation();
             require(fields.length == 5 && fields[0].equals("1")
                     && fields[1].equals(point.getBlockX() + " " + point.getBlockY() + " " + point.getBlockZ())
                     && Long.parseLong(fields[2]) >= 0 && Long.parseLong(fields[3]) > 0
                     && Long.parseLong(fields[4]) == grave.getGravesConfig().getTime() / 1000, "placeholders " + result);
             mark("placeholders");
+            ready.run();
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
 }

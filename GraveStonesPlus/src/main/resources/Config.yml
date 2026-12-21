@@ -201,3 +201,21 @@ Format:
     Top: '%player% died here!'
     Middle: 'Died at %time%'
     Bottom: 'Reason: %reason%'
+
+# Optional rules for eligible deaths. DROP leaves the event to vanilla and other plugins.
+# KEEP preserves the entire inventory and level. GRAVE uses normal grave handling.
+# DeathCauses:
+#   VOID: KEEP
+#   FALL: DROP
+# DeathReasons:
+#   FALL: "%player% fell"
+# WorldRules:
+#   world_nether:
+#     DeathCauses:
+#       LAVA: KEEP
+#     GraveLimit: 15
+# The world selects the cap on the player's total active graves across worlds.
+# The highest applicable permission raises that cap (gravestonesplus.limit.vip).
+# LimitPermissions:
+#   vip: 20
+# Above a reduced cap, existing graves stay intact and new deaths use native drops until back within the limit.

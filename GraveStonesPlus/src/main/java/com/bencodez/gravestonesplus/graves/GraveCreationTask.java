@@ -59,13 +59,13 @@ public final class GraveCreationTask implements Runnable {
             if (record != null) {
                 if (restoration == null) {
                     priorGraves = plugin.numberOfGraves(record.getUuid());
-                    replacement = priorGraves >= plugin.getConfigFile().getGraveLimit() ? plugin.getOldestGrave(record.getUuid()) : null;
+                    replacement = priorGraves >= record.creationLimit(plugin.getConfigFile().getGraveLimit()) ? plugin.getOldestGrave(record.getUuid()) : null;
                 } else {
                     var admission = restoration.reserveCreation(record);
                     priorGraves = admission.priorGraves(); replacement = admission.replacement();
                 }
             }
-            if (sqlDeath != null && priorGraves >= plugin.getConfigFile().getGraveLimit()) sqlDeath.prepareLimit(replacement, recipient);
+            if (sqlDeath != null && priorGraves >= record.creationLimit(plugin.getConfigFile().getGraveLimit())) sqlDeath.prepareLimit(replacement, recipient);
             // The legacy location overload interpreted its delay in seconds.
             // Preserve that delay explicitly while obtaining a cancellable handle.
             var scheduled = plugin.getBukkitScheduler().getFoliaLib().getImpl().runAtLocationTimer(

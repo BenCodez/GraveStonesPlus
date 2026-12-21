@@ -8,6 +8,7 @@ softdepend: [ProtocolLib, Vault, PvPManager, WorldGuard, WorldGuardExtraFlags, S
 folia-supported: true
 commands:
   gravestonesplus:
+    aliases: [gsp]
     description: Main plugin command
 permissions:
   GraveStonesPlus.BreakOtherGraves:
@@ -27,3 +28,7 @@ permissions:
   GraveStonesPlus.InspectItem:
     description: Inspect held item rule context
     default: false
+
+  GraveStonesPlus.Diagnose:
+    description: Read grave storage, marker and ledger status
+    default: op

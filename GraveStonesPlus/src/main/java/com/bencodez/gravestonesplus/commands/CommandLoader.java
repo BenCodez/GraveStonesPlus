@@ -68,6 +68,32 @@ public class CommandLoader {
 	}
 
 	public void loadCommands() {
+        for (String[] syntax : List.of(new String[]{"Diagnose"}, new String[]{"Diagnose", "(Player)"})) {
+            plugin.getCommands().add(new CommandHandler(plugin, syntax, "GraveStonesPlus.Diagnose",
+                    "Inspect storage and up to ten recent graves without loading chunks") {
+                @Override public void execute(CommandSender sender, String[] args) {
+                    String filter = args.length > 1 ? args[1] : null;
+                    Runnable report = () -> GraveDiagnostics.report(plugin, sender, filter);
+                    if (sender instanceof Player player) ownerDispatch(player, "GraveStonesPlus.Diagnose").accept(report);
+                    else plugin.getBukkitScheduler().runTask(plugin, () -> {
+                        if (plugin.isEnabled() && sender.hasPermission("GraveStonesPlus.Diagnose")) report.run();
+                    });
+                }
+            });
+        }
+        plugin.getCommands().add(new CommandHandler(plugin, new String[]{"History", "(Player)"},
+                "GraveStonesPlus.AllBrokenGraves.Player", "Browse recent grave history by player", false) {
+            @Override public void execute(CommandSender sender, String[] args) {
+                if (!(sender instanceof Player player)) return;
+                String owner = args[1];
+                ownerDispatch(player, "GraveStonesPlus.AllBrokenGraves.Player").accept(() -> {
+                    BInventory menu = new BInventory("Grave history");
+                    for (Grave grave : GraveDiagnostics.recent(List.of(), plugin.brokenGraveSnapshot(), owner, 45))
+                        menu.addButton(grave.getGUIItemBroken());
+                    menu.openInventory(player);
+                });
+            }
+        });
         // Registered placeholder names are also the bundled dispatcher's argument grammar.
         TabCompleteHandler.getInstance().addTabCompleteOption(new TabCompleteHandle("(GraveHelper)") {
             @Override public void reload() { updateReplacements(); }

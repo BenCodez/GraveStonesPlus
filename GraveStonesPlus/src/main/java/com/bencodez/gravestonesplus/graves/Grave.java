@@ -965,6 +965,11 @@ public class Grave {
         return true;
     }
 
+    private String menuText(String key, String fallback) {
+        org.bukkit.configuration.ConfigurationSection data = plugin.getConfigFile().getData();
+        return data == null ? fallback : data.getString("Format.Menu." + key, fallback);
+    }
+
     private ItemBuilder recoveryMenuIcon() {
         return plugin.getConfigFile().getGraveDisplayTypeEnum() == GraveDisplayType.CHEST
                 ? new ItemBuilder(Material.CHEST)
@@ -974,10 +979,10 @@ public class Grave {
 		BInventoryButton b = new BInventoryButton(
                 recoveryMenuIcon()
 						.setName("&3&l" + gravesConfig.getPlayerName())
-						.addLoreLine("&3Location: " + getLocationDescription())
-						.addLoreLine("&3" + "Time of death: " + new Date(gravesConfig.getTime()))
-						.addLoreLine(navigation ? "&bClick to select compass; right click to recover nearby" : "&bClick to Teleport").addLoreLine("&4Shift right click to remove")
-						.addLoreLine("&cShift left click to view items")
+						.addLoreLine(menuText("Location", "&3Location: ") + getLocationDescription())
+						.addLoreLine(menuText("Died", "&3Time of death: ") + new Date(gravesConfig.getTime()))
+						.addLoreLine(navigation ? menuText("Navigate", "&bClick to select compass; right click to recover nearby") : menuText("Teleport", "&bClick to Teleport")).addLoreLine(menuText("Remove", "&4Shift right click to remove"))
+						.addLoreLine(menuText("Preview", "&cShift left click to view items"))
                         .addLoreLine(navigation ? "&7" + getNavigationMessage(menuViewer) : "")) {
 
             @Override
@@ -1033,11 +1038,11 @@ public class Grave {
 		BInventoryButton b = new BInventoryButton(
                 recoveryMenuIcon()
 						.setName("&3&l" + gravesConfig.getPlayerName())
-						.addLoreLine("&3Location: " + getLocationDescription())
-						.addLoreLine("&3" + "Time of death: " + new Date(gravesConfig.getTime()))
-						.addLoreLine("&b" + "Click to Teleport").addLoreLine("&4Shift right click to create")
-						.addLoreLine("&cShift left click to view items")
-						.addLoreLine("&aTime of removal: " + new Date(gravesConfig.getDestroyedTime()))) {
+						.addLoreLine(menuText("Location", "&3Location: ") + getLocationDescription())
+						.addLoreLine(menuText("Died", "&3Time of death: ") + new Date(gravesConfig.getTime()))
+						.addLoreLine(menuText("Teleport", "&bClick to Teleport")).addLoreLine(menuText("Restore", "&4Shift right click to create"))
+						.addLoreLine(menuText("Preview", "&cShift left click to view items"))
+						.addLoreLine(menuText("Removed", "&aTime of removal: ") + new Date(gravesConfig.getDestroyedTime()))) {
 
 			@Override
 			public void onClick(ClickEvent clickEvent) {

@@ -1,0 +1,128 @@
+package com.bencodez.gravestonesplus.tests.live;
+
+import com.bencodez.gravestonesplus.GraveStonesPlus;
+import com.bencodez.gravestonesplus.events.GraveClaimEvent;
+import com.bencodez.gravestonesplus.graves.Grave;
+import org.bukkit.Material;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.java.JavaPlugin;
+
+/** Runs only in disposable servers, with one whitelisted non-op client. */
+public final class LiveProbe extends JavaPlugin implements Listener {
+    private final String scenario = System.getProperty("live.scenario");
+    private GraveStonesPlus plugin;
+    private volatile boolean cancelled;
+    private volatile boolean cancelNext;
+
+    @Override public void onEnable() {
+        plugin = JavaPlugin.getPlugin(GraveStonesPlus.class);
+        getServer().getPluginManager().registerEvents(this, this);
+    }
+
+    private void later(Player player, long delay, Runnable action) {
+        plugin.getBukkitScheduler().runTaskLater(this, () -> {
+            try {
+                require(player.isOnline() && !player.isOp(), "unexpected player state");
+                action.run();
+            } catch (Throwable failure) {
+                getLogger().severe("PROBE_FAILED " + failure);
+                failure.printStackTrace();
+            }
+        }, delay, player);
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    @EventHandler public void join(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        later(player, 3, () -> {
+            require(plugin.getStorageManager().isMySQL() == scenario.startsWith("mysql"), "storage mismatch");
+            if (scenario.endsWith("-death")) {
+                require(plugin.getGraves(player).isEmpty(), "dirty fixture");
+                player.getInventory().clear();
+                player.getInventory().setItem(0, new ItemStack(Material.DIAMOND, 13));
+                player.getInventory().setHelmet(new ItemStack(Material.IRON_HELMET));
+                player.getInventory().setItemInOffHand(new ItemStack(Material.EMERALD, 3));
+                player.setHealth(0);
+            } else if (scenario.endsWith("-claim")) {
+                Grave grave = checkRecord(player);
+                require(player.getInventory().isEmpty() && player.getTotalExperience() == 0, "premature reward");
+                cancelNext = true;
+                grave.claim(player);
+                later(player, 3, () -> {
+                    require(cancelled && checkRecord(player) == grave, "cancelled claim changed grave");
+                    require(player.getInventory().isEmpty() && player.getTotalExperience() == 0, "cancelled payout");
+                    grave.claim(player);
+                    later(player, 5, () -> checkPaid(player));
+                });
+            } else checkPaid(player);
+        });
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST) public void death(PlayerDeathEvent event) {
+        if (!scenario.endsWith("-death")) getLogger().severe("PROBE_FAILED unexpected death");
+        event.setDroppedExp(17);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR) public void captured(PlayerDeathEvent event) {
+        if (event.getDroppedExp() != 0 || !event.getDrops().isEmpty()) getLogger().severe("PROBE_FAILED native drops");
+        getLogger().info("PROBE_ACTION respawn");
+    }
+
+    @EventHandler public void respawn(PlayerRespawnEvent event) {
+        if (!scenario.endsWith("-death")) {
+            getLogger().severe("PROBE_FAILED unexpected respawn");
+            return;
+        }
+        Player player = event.getPlayer();
+        later(player, 6, () -> {
+            checkRecord(player);
+            require(player.getInventory().isEmpty(), "items duplicated on respawn");
+            pass();
+        });
+    }
+
+    @EventHandler public void claim(GraveClaimEvent event) {
+        if (cancelNext) {
+            cancelNext = false;
+            cancelled = true;
+            event.setCancelled(true);
+        }
+    }
+
+    private Grave checkRecord(Player player) {
+        var graves = plugin.getGraves(player);
+        require(graves.size() == 1, "expected one active grave, got " + graves.size());
+        Grave grave = graves.getFirst();
+        var record = grave.getGravesConfig();
+        require(!record.isDestroyed() && record.getExp() == 17, "incorrect XP or state");
+        var items = record.getItems();
+        require(items.size() == 3 && items.get(0).getAmount() == 13
+                && items.get(-1).getType() == Material.IRON_HELMET
+                && items.get(-5).getAmount() == 3, "lost equipment");
+        return grave;
+    }
+
+    private void checkPaid(Player player) {
+        require(plugin.getGraves(player).isEmpty(), "grave still claimable");
+        var inventory = player.getInventory();
+        require(inventory.getItem(0).equals(new ItemStack(Material.DIAMOND, 13)), "wrong main stack");
+        require(inventory.getHelmet().getType() == Material.IRON_HELMET, "missing helmet");
+        require(inventory.getItemInOffHand().equals(new ItemStack(Material.EMERALD, 3)), "wrong offhand");
+        require(java.util.Arrays.stream(inventory.getContents()).filter(i -> i != null && !i.getType().isAir()).count() == 3,
+                "unexpected extra items");
+        require(player.getTotalExperience() == 17, "expected 17 XP, got " + player.getTotalExperience());
+        pass();
+    }
+
+    private void pass() { getLogger().info("PROBE_PASSED " + scenario); }
+}

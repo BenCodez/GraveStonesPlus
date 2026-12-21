@@ -21,6 +21,7 @@ def fixture(directory):
     shutil.copy(ROOT / "LiveProbe.jar", plugins)
     config = Path("GraveStonesPlus/src/main/resources/Config.yml").read_text()
     config = config.replace("GraveDisplayType: PLAYER_HEAD", "GraveDisplayType: CHEST")
+    config = config.replace("RequireInventorySpace: false", "RequireInventorySpace: true")
     if directory.name == "mysql":
         config = config.replace("DataStorage: FLATFILE", "DataStorage: MYSQL")
         config = config.replace('Password: ""', 'Password: "root"')

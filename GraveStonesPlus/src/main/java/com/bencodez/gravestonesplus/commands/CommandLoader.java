@@ -564,6 +564,7 @@ public class CommandLoader {
 			grave.createGrave();
 			grave.createHologram();
 			grave.checkTimeLimit(plugin.getConfigFile().getGraveTimeLimit());
+            if (grave.isRemove() || record.isDestroyed()) return;
 			plugin.addGrave(grave);
 			grave.loadBlockMeta(emptyBlockFinal.getBlock());
 

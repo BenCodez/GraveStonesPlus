@@ -231,7 +231,8 @@ public class PlayerDeathListener implements Listener {
         java.util.function.Consumer<Grave> completed = grave -> {
             grave.createHologram();
             if (!plugin.isEnabled()) return;
-            grave.checkTimeLimit(lifetime); notification.accept(grave);
+            grave.checkTimeLimit(lifetime);
+            if (!grave.isRemove() && !record.isDestroyed()) notification.accept(grave);
         };
         GraveCreationTask handoff = null;
         boolean scheduled = false;
@@ -239,6 +240,7 @@ public class PlayerDeathListener implements Listener {
             handoff = GraveCreationTask.death(plugin, record, entity, completed, grave -> {
                 grave.loadChunk(false); grave.createGrave();
                 grave.createHologram(); grave.checkTimeLimit(lifetime);
+                if (grave.isRemove() || record.isDestroyed()) return;
                 plugin.addGrave(grave); grave.loadBlockMeta(emptyBlockFinal.getBlock()); notification.accept(grave);
             });
             handoff.schedule(emptyBlockFinal); scheduled = true;

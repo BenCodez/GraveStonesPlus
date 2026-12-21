@@ -297,9 +297,17 @@ remaining. Unavailable values and unlimited expiry are blank.
 
 Operators with `GraveStonesPlus.Diagnose` can use
 `/gsp search <name|uuid|*> <active|history|blocked>` to list the ten newest matches.
-For example, `/gsp search * blocked` shows indexed graves with a ledger hold or
-incomplete identity. Records still waiting for storage restoration are outside this
+For example, `/gsp search * blocked` shows indexed graves with a cached ledger hold or
+incomplete identity. Search and diagnose do not query the paid archive. Older paid
+graves can leave the cache and still be ineligible for recovery. Records still waiting for storage restoration are outside this
 search. The command reads metadata only and never loads chunks or grants recovery.
+
+### Death drops from other plugins
+
+GRAVE and KEEP preserve bonus drops when the inventory stacks can be matched to
+the death drops, including split stacks and extra quantities. If unmatched items
+remain on both sides, another plugin may have replaced a drop. GraveStonesPlus
+leaves that death and its XP to the existing handlers, even for KEEP.
 
 ### Placement protection API
 

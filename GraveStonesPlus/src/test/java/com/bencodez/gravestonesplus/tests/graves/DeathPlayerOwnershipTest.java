@@ -21,6 +21,63 @@ import com.bencodez.gravestonesplus.listeners.PlayerDeathListener;
 
 /** Production death/respawn entry points, with independently controlled region/player queues. */
 class DeathPlayerOwnershipTest {
+    @ParameterizedTest @ValueSource(booleans = { true, false })
+    void preservesPluginDropsAndOnlyConsumesInventoryQuantities(boolean keep) throws Exception {
+        try (var h = new GraveActionsTest.Harness()) {
+            var listener = new PlayerDeathListener(h.plugin);
+            capture(h, listener, h.owner, h.ownerInventory, h.stored);
+            when(h.ownerInventory.getItem(4)).thenReturn(h.stored);
+            if (keep) {
+                var config = new org.bukkit.configuration.file.YamlConfiguration();
+                config.set("DeathCauses.CUSTOM", "KEEP");
+                when(h.config.getData()).thenReturn(config);
+            }
+            var event = mock(PlayerDeathEvent.class);
+            when(event.getEntity()).thenReturn(h.owner);
+            var split = mock(ItemStack.class);
+            var combined = mock(ItemStack.class);
+            var excess = mock(ItemStack.class);
+            var bonus = mock(ItemStack.class);
+            when(h.stored.getAmount()).thenReturn(5);
+            when(split.getAmount()).thenReturn(2);
+            when(combined.getAmount()).thenReturn(7);
+            when(split.isSimilar(h.stored)).thenReturn(true);
+            when(combined.isSimilar(h.stored)).thenReturn(true);
+            when(combined.clone()).thenReturn(excess);
+            when(bonus.getAmount()).thenReturn(1);
+            var drops = new ArrayList<>(List.of(bonus, split, combined));
+            when(event.getDrops()).thenReturn(drops);
+            listener.onPlayerDeath(event);
+            assertEquals(List.of(bonus, excess), drops);
+            verify(excess).setAmount(4);
+            verify(combined, never()).setAmount(anyInt());
+            verify(event).setDroppedExp(0);
+            verify(event, times(keep ? 1 : 0)).setKeepInventory(true);
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = { true, false })
+    void ambiguousReplacementLeavesDeathUntouched(boolean differentMaterial) throws Exception {
+        try (var h = new GraveActionsTest.Harness()) {
+            var listener = new PlayerDeathListener(h.plugin);
+            capture(h, listener, h.owner, h.ownerInventory, h.stored);
+            when(h.ownerInventory.getItem(4)).thenReturn(h.stored);
+            when(h.stored.getAmount()).thenReturn(1);
+            when(h.cloned.getAmount()).thenReturn(1);
+            if (differentMaterial) {
+                Material replacement = mock(Material.class);
+                when(h.cloned.getType()).thenReturn(replacement);
+            }
+            var event = mock(PlayerDeathEvent.class);
+            when(event.getEntity()).thenReturn(h.owner);
+            var drops = new ArrayList<>(List.of(h.cloned));
+            when(event.getDrops()).thenReturn(drops);
+            listener.onPlayerDeath(event);
+            assertEquals(List.of(h.cloned), drops);
+            verify(event, never()).setDroppedExp(anyInt());
+        }
+    }
+
     @Test void mysqlStartupLeavesNativeDeathDropsAndXpWithoutKeptItemEntitlement() throws Exception {
         try (var h = new GraveActionsTest.Harness()) {
             var listener = new PlayerDeathListener(h.plugin);

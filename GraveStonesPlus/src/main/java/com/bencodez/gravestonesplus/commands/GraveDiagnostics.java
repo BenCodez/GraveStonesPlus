@@ -66,7 +66,7 @@ public final class GraveDiagnostics {
             String status = grave.isRemove() || grave.getGravesConfig().isDestroyed() ? "history" : "active";
             Location location = grave.getGravesConfig().getLocation();
             String line = status + " | " + grave.getLocationDescription()
-                    + " | recovery " + (blocked ? "blocked" : "no ledger hold");
+                    + " | recovery " + (blocked ? "blocked" : "no cached hold (archive unchecked)");
             if (location == null || location.getWorld() == null || !status.equals("active")
                     || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)) {
                 sender.sendMessage(line + " | marker unchecked");

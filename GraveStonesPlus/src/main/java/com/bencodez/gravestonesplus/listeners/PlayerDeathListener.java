@@ -111,9 +111,12 @@ public class PlayerDeathListener implements Listener {
         switch (DeathPolicy.action(settings, worldName, cause)) {
             case DROP -> { return; }
             case KEEP -> {
+                List<ItemStack> extras = extraDrops(event);
+                if (extras == null) return;
                 event.setKeepInventory(true);
                 event.setKeepLevel(true);
                 event.getDrops().clear();
+                event.getDrops().addAll(extras);
                 event.setDroppedExp(0);
                 return;
             }
@@ -198,6 +201,9 @@ public class PlayerDeathListener implements Listener {
 		processItem.accept(-3, inv.getLeggings()); // Leggings
 		processItem.accept(-4, inv.getBoots()); // Boots
 		processItem.accept(-5, inv.getItemInOffHand()); // Offhand
+
+        List<ItemStack> extras = extraDrops(event);
+        if (extras == null) return;
 
         // Admission comes before limit removal, but a failed preflight must not
         // leave these same items eligible for both native drops and respawn.
@@ -300,7 +306,9 @@ public class PlayerDeathListener implements Listener {
                 }
             }
             accepted = handoff.capture(() -> {
-                event.setDroppedExp(0); event.getDrops().clear();
+                event.setDroppedExp(0);
+                event.getDrops().clear();
+                event.getDrops().addAll(extras);
                 if (admitted[0] != null) admitted[0].newest().accepted = true;
             });
             if (accepted) handoff.commitLimit();
@@ -312,6 +320,40 @@ public class PlayerDeathListener implements Listener {
         }
 
 	}
+
+    /** Match inventory quantities once, without mutating event stacks before admission.
+     * Unmatched quantities on both sides may indicate a replacement. Leave that death
+     * to the existing handler instead of awarding both versions of the item. */
+    private static List<ItemStack> extraDrops(PlayerDeathEvent event) {
+        List<ItemStack> extras = new ArrayList<>();
+        if (event.getDrops().isEmpty()) return extras;
+        ItemStack[] contents = event.getEntity().getInventory().getContents();
+        int[] remaining = new int[contents.length];
+        for (int i = 0; i < contents.length; i++) {
+            if (contents[i] != null && !contents[i].getType().isAir()) remaining[i] = contents[i].getAmount();
+        }
+        for (ItemStack drop : event.getDrops()) {
+            if (drop == null) continue;
+            int amount = drop.getAmount();
+            for (int i = 0; i < contents.length && amount > 0; i++) {
+                if (remaining[i] <= 0 || !drop.isSimilar(contents[i])) continue;
+                int matched = Math.min(amount, remaining[i]);
+                remaining[i] -= matched;
+                amount -= matched;
+            }
+            if (amount <= 0) continue;
+            if (amount == drop.getAmount()) extras.add(drop);
+            else {
+                ItemStack excess = drop.clone();
+                excess.setAmount(amount);
+                extras.add(excess);
+            }
+        }
+        if (!extras.isEmpty()) {
+            for (int count : remaining) if (count > 0) return null;
+        }
+        return extras;
+    }
 
     private void rollbackKeptBatch(UUID playerId, KeptItems admitted) {
         // Remove only this death's batch from the current generation. Restoring

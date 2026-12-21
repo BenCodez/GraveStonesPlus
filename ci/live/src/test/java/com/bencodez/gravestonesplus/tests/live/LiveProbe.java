@@ -8,6 +8,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.ItemSpawnEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.ItemStack;
@@ -99,10 +100,18 @@ public final class LiveProbe extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.LOWEST) public void death(PlayerDeathEvent event) {
         if (!scenario.endsWith("-death")) getLogger().severe("PROBE_FAILED unexpected death");
         event.setDroppedExp(17);
+        event.getDrops().add(new ItemStack(Material.AMETHYST_SHARD, 2));
+    }
+
+    // Prevent the test-only bonus from being picked up after respawn.
+    @EventHandler public void bonus(ItemSpawnEvent event) {
+        if (scenario.endsWith("-death") && event.getEntity().getItemStack().getType() == Material.AMETHYST_SHARD)
+            event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.MONITOR) public void captured(PlayerDeathEvent event) {
-        if (event.getDroppedExp() != 0 || !event.getDrops().isEmpty()) getLogger().severe("PROBE_FAILED native drops");
+        if (event.getDroppedExp() != 0 || !event.getDrops().equals(java.util.List.of(new ItemStack(Material.AMETHYST_SHARD, 2))))
+            getLogger().severe("PROBE_FAILED native drops or bonus mismatch");
         getLogger().info("PROBE_ACTION respawn");
         // Folia may replace the player handle during respawn. Resolve the live handle
         // after the transition, then read the inventory only on that entity's owner.

@@ -88,11 +88,15 @@ public final class GraveClaimLedger {
         FeatureIO.Admission admission = state.admit();
         if (admission == null) return null;
         pending.add(grave);
+        return publishLimit(admission, grave, recipient, evidence);
+    }
+    private CompletableFuture<Boolean> publishLimit(FeatureIO.Admission admission, String grave, UUID recipient, String evidence) {
         return state.update(admission, next -> {
             if (next.containsKey(grave) || archived(grave)) return false;
             next.put(grave, "QUEUED_LIMIT:" + recipient + ":" + evidence); return true;
         }).thenApply(saved -> {
-            if (!saved && state.isReady()) synchronized (this) { pending.remove(grave); }
+            // The durable queue now fences this identity, even while its chunk is unloaded.
+            if (saved || state.isReady()) synchronized (this) { pending.remove(grave); }
             return saved;
         });
     }
@@ -114,13 +118,7 @@ public final class GraveClaimLedger {
         }
         CompletableFuture<Boolean> commit() {
             synchronized (GraveClaimLedger.this) { if (used) return CompletableFuture.completedFuture(false); used = true; }
-            return state.update(ticket, next -> {
-                if (next.containsKey(grave) || archived(grave)) return false;
-                next.put(grave, "QUEUED_LIMIT:" + recipient + ":" + evidence); return true;
-            }).thenApply(saved -> {
-                if (!saved && state.isReady()) synchronized (GraveClaimLedger.this) { pending.remove(grave); }
-                return saved;
-            });
+            return publishLimit(ticket, grave, recipient, evidence);
         }
         @Override public void close() {
             synchronized (GraveClaimLedger.this) { if (used) return; used = true; pending.remove(grave); }
@@ -247,7 +245,12 @@ public final class GraveClaimLedger {
                     || existing.startsWith("RESERVED:" + recipient + ":") || existing.equals("PAID:" + recipient))) return false;
             String paid = "PAID:" + recipient;
             if (archive == null) next.put(grave, paid);
-            else { archivePaid(grave, paid); next.remove(grave); }
+            else {
+                archivePaid(grave, paid);
+                // Fence queued payouts before removing the durable reservation from the snapshot.
+                rememberPaid(grave, paid);
+                next.remove(grave);
+            }
             return true;
         }).thenApply(saved -> {
             if (saved) synchronized (this) { pending.remove(grave); rememberPaid(grave, "PAID:" + recipient); } return saved;

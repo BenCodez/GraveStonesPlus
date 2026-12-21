@@ -47,9 +47,9 @@ final class SqlDeathCreation implements Runnable {
         }
         markerKey = type == GraveDisplayType.DISPLAY_ENTITY ? java.util.Objects.requireNonNull(plugin.getKey(), "Grave marker key unavailable") : null;
         identityKey = type == GraveDisplayType.DISPLAY_ENTITY ? GraveMarkerCleanup.identityKey(plugin) : null;
-        skullOwner = type == GraveDisplayType.CHEST ? null : Bukkit.getOfflinePlayer(record.getUuid());
+        skullOwner = type == GraveDisplayType.PLAYER_HEAD ? GraveProfiles.lookup(record.getUuid()) : null;
         displayItem = type == GraveDisplayType.DISPLAY_ENTITY
-                ? new ItemBuilder(Material.PLAYER_HEAD).setSkullOwner(skullOwner).toItemStack().clone() : null;
+                ? GraveProfiles.display(record.getUuid()).clone() : null;
         if (!plugin.isEnabled() || storage != plugin.getStorageManager()) throw new RejectedExecutionException("Grave capture owner retired");
         actor = io.retainActor(); if (actor == null) throw new RejectedExecutionException("Grave native ownership capacity unavailable");
         SqlRecoveryJournal.Reservation reserved = null;
@@ -135,7 +135,7 @@ final class SqlDeathCreation implements Runnable {
             var state = block.getState();
             if (state instanceof Chest chest) { chest.setCustomName(MessageAPI.colorize("&3" + record.getPlayerName() + "'s Grave"));
                 if (!publishable(grave)) return; chest.update(true); }
-            if (state instanceof Skull skull) { skull.setOwningPlayer(skullOwner); if (!publishable(grave)) return; skull.update(); }
+            if (state instanceof Skull skull) { GraveProfiles.decorate(skull, skullOwner); if (!publishable(grave)) return; skull.update(); }
             if (!publishable(grave)) return;
             grave.bindCreationDisplay(display); nativeComplete = true;
         } catch (RuntimeException | Error failure) {

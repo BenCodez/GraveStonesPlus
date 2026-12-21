@@ -200,6 +200,7 @@ class SqlDeathCallerTest {
         try(var f=new Fixture()) {
             Runnable disable=()->{when(f.h.plugin.isEnabled()).thenReturn(false);f.h.plugin.onUnLoad();assertFalse(f.io.isGenerationReleased());};
             if(skull){when(f.h.config.getGraveDisplayTypeEnum()).thenReturn(GraveDisplayType.PLAYER_HEAD);var state=mock(org.bukkit.block.Skull.class);
+                f.h.bukkit.when(() -> org.bukkit.Bukkit.getOfflinePlayer(any(java.util.UUID.class))).thenReturn(f.h.owner);
                 when(f.marker.getState()).thenReturn(state);doAnswer(call->{disable.run();return true;}).when(state).setOwningPlayer(any());
                 f.capture();f.timer();verify(state,never()).update();
             }else{var state=mock(org.bukkit.block.Chest.class);when(f.marker.getState()).thenReturn(state);

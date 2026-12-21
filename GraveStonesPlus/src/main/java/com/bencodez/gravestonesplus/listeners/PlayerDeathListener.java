@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.function.BiConsumer;
 
 import org.bukkit.Location;
+import com.bencodez.gravestonesplus.graves.DeathPolicy;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.enchantments.Enchantment;
@@ -102,7 +103,22 @@ public class PlayerDeathListener implements Listener {
 			}
 		}
 
-		if (isInventoryEmpty(event.getEntity().getInventory())) {
+		final org.bukkit.configuration.ConfigurationSection settings = plugin.getConfigFile().getData();
+        final org.bukkit.event.entity.EntityDamageEvent damage = event.getEntity().getLastDamageCause();
+        final String cause = damage == null || damage.getCause() == null ? "CUSTOM" : damage.getCause().name();
+        final String worldName = deathLocation.getWorld().getName();
+        switch (DeathPolicy.action(settings, worldName, cause)) {
+            case DROP -> { return; }
+            case KEEP -> {
+                event.setKeepInventory(true);
+                event.setKeepLevel(true);
+                event.getDrops().clear();
+                event.setDroppedExp(0);
+                return;
+            }
+            case GRAVE -> { }
+        }
+        if (isInventoryEmpty(event.getEntity().getInventory())) {
 			if (!plugin.getConfigFile().isCreateGraveForEmptyInventories()) {
 				plugin.getLogger().info("Not creating grave, player has an empty inventory");
 				return;
@@ -116,6 +132,12 @@ public class PlayerDeathListener implements Listener {
             return;
         }
         final String playerName = entity.getName();
+        final int creationLimit = DeathPolicy.limit(settings, worldName, plugin.getConfigFile().getGraveLimit(), entity::hasPermission);
+        if (DeathPolicy.overLimit(settings, creationLimit, plugin.numberOfGraves(playerId))) {
+            entity.sendMessage(MessageAPI.colorize(settings.getString("Format.AboveGraveLimit",
+                    "&cYour existing graves exceed this world's limit. Your drops remain at the death location.")));
+            return;
+        }
 
 		Location emptyBlock = null;
 		if (deathLocation.getBlock().isEmpty() && deathLocation.getBlockY() > deathLocation.getWorld().getMinHeight()
@@ -141,7 +163,8 @@ public class PlayerDeathListener implements Listener {
 		playerPlaceholders.put("displayname", entity.getDisplayName());
 		// Add any other player-related placeholders you might need here
 
-		final String deathMessage = event.getDeathMessage();
+		final String translated = settings == null ? null : settings.getString("DeathReasons." + cause);
+        final String deathMessage = translated == null ? event.getDeathMessage() : translated.replace("%player%", playerName);
 		final int droppedExp = plugin.getConfigFile().isKeepAllExp()
 				? getTotalExperience(event.getEntity()) : event.getDroppedExp();
 
@@ -195,6 +218,7 @@ public class PlayerDeathListener implements Listener {
             record = new GravesConfig(playerId, playerName, emptyBlockFinal, itemsWithSlot,
                     droppedExp, deathMessage, System.currentTimeMillis(), false, 0, null, null,
                     plugin.getConfigFile().getGraveDisplayTypeEnum().name());
+            record.setCreationLimit(creationLimit);
         } catch (RuntimeException rejected) {
             if (admitted[0] != null) rollbackKeptBatch(playerId, admitted[0]);
             throw rejected;
@@ -231,7 +255,8 @@ public class PlayerDeathListener implements Listener {
         java.util.function.Consumer<Grave> completed = grave -> {
             grave.createHologram();
             if (!plugin.isEnabled()) return;
-            grave.checkTimeLimit(lifetime); notification.accept(grave);
+            grave.checkTimeLimit(lifetime);
+            if (!grave.isRemove() && !record.isDestroyed()) notification.accept(grave);
         };
         GraveCreationTask handoff = null;
         boolean scheduled = false;
@@ -239,6 +264,7 @@ public class PlayerDeathListener implements Listener {
             handoff = GraveCreationTask.death(plugin, record, entity, completed, grave -> {
                 grave.loadChunk(false); grave.createGrave();
                 grave.createHologram(); grave.checkTimeLimit(lifetime);
+                if (grave.isRemove() || record.isDestroyed()) return;
                 plugin.addGrave(grave); grave.loadBlockMeta(emptyBlockFinal.getBlock()); notification.accept(grave);
             });
             handoff.schedule(emptyBlockFinal); scheduled = true;
@@ -254,7 +280,7 @@ public class PlayerDeathListener implements Listener {
         }
         boolean accepted = false;
         try {
-            if (!handoff.hasSqlDeath() && handoff.priorGraves() >= plugin.getConfigFile().getGraveLimit()) {
+            if (!handoff.hasSqlDeath() && handoff.priorGraves() >= record.creationLimit(plugin.getConfigFile().getGraveLimit())) {
                 Grave oldest = handoff.replacement();
                 if (oldest != null) {
                     if (plugin.getConfigFile().isDropItemsOnGraveRemoval()) {

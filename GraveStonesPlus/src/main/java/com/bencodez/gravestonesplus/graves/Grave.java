@@ -330,7 +330,7 @@ public class Grave {
                         case PLAYER_HEAD -> {
                             setMarkerType(block, Material.PLAYER_HEAD, repairOnly);
                             if (block.getState() instanceof Skull skull) {
-                                skull.setOwningPlayer(Bukkit.getOfflinePlayer(gravesConfig.getUuid())); skull.update();
+                                GraveProfiles.decorate(skull, GraveProfiles.lookup(gravesConfig.getUuid())); skull.update();
                             }
                         }
                     }
@@ -965,19 +965,24 @@ public class Grave {
         return true;
     }
 
+    private String menuText(String key, String fallback) {
+        org.bukkit.configuration.ConfigurationSection data = plugin.getConfigFile().getData();
+        return data == null ? fallback : data.getString("Format.Menu." + key, fallback);
+    }
+
     private ItemBuilder recoveryMenuIcon() {
         return plugin.getConfigFile().getGraveDisplayTypeEnum() == GraveDisplayType.CHEST
                 ? new ItemBuilder(Material.CHEST)
-                : new ItemBuilder(Material.PLAYER_HEAD).setSkullOwner(Bukkit.getOfflinePlayer(gravesConfig.getUuid()));
+                : GraveProfiles.icon(gravesConfig.getUuid());
     }
     private BInventoryButton guiItem(boolean navigation, Player menuViewer) {
 		BInventoryButton b = new BInventoryButton(
                 recoveryMenuIcon()
 						.setName("&3&l" + gravesConfig.getPlayerName())
-						.addLoreLine("&3Location: " + getLocationDescription())
-						.addLoreLine("&3" + "Time of death: " + new Date(gravesConfig.getTime()))
-						.addLoreLine(navigation ? "&bClick to select compass; right click to recover nearby" : "&bClick to Teleport").addLoreLine("&4Shift right click to remove")
-						.addLoreLine("&cShift left click to view items")
+						.addLoreLine(menuText("Location", "&3Location: ") + getLocationDescription())
+						.addLoreLine(menuText("Died", "&3Time of death: ") + new Date(gravesConfig.getTime()))
+						.addLoreLine(navigation ? menuText("Navigate", "&bClick to select compass; right click to recover nearby") : menuText("Teleport", "&bClick to Teleport")).addLoreLine(menuText("Remove", "&4Shift right click to remove"))
+						.addLoreLine(menuText("Preview", "&cShift left click to view items"))
                         .addLoreLine(navigation ? "&7" + getNavigationMessage(menuViewer) : "")) {
 
             @Override
@@ -1033,11 +1038,11 @@ public class Grave {
 		BInventoryButton b = new BInventoryButton(
                 recoveryMenuIcon()
 						.setName("&3&l" + gravesConfig.getPlayerName())
-						.addLoreLine("&3Location: " + getLocationDescription())
-						.addLoreLine("&3" + "Time of death: " + new Date(gravesConfig.getTime()))
-						.addLoreLine("&b" + "Click to Teleport").addLoreLine("&4Shift right click to create")
-						.addLoreLine("&cShift left click to view items")
-						.addLoreLine("&aTime of removal: " + new Date(gravesConfig.getDestroyedTime()))) {
+						.addLoreLine(menuText("Location", "&3Location: ") + getLocationDescription())
+						.addLoreLine(menuText("Died", "&3Time of death: ") + new Date(gravesConfig.getTime()))
+						.addLoreLine(menuText("Teleport", "&bClick to Teleport")).addLoreLine(menuText("Restore", "&4Shift right click to create"))
+						.addLoreLine(menuText("Preview", "&cShift left click to view items"))
+						.addLoreLine(menuText("Removed", "&aTime of removal: ") + new Date(gravesConfig.getDestroyedTime()))) {
 
 			@Override
 			public void onClick(ClickEvent clickEvent) {
@@ -2065,6 +2070,14 @@ public class Grave {
                                     ? MessageAPI.colorize(owner ? plugin.getConfigFile().getFormatGraveBroke()
                                         : MessageAPI.replacePlaceHolder(plugin.getConfigFile().getFormatGraveBrokeOther(), "player", gravesConfig.getPlayerName())) : "";
                             attempt.displacedMessage = MessageAPI.colorize(plugin.getConfigFile().getFormatItemsNotInGrave());
+                            // Check the full captured inventory before rolling chance. Refusal must never
+                            // reveal a roll or give a player another chance at the same payout.
+                            if (plugin.getConfigFile().isRequireInventorySpace()
+                                    && !GravePayout.hasRoom(player.getInventory(), captured.getItems())) {
+                                cancelClaim(identity, attempt);
+                                claimFeedback(player, MessageAPI.colorize(plugin.getConfigFile().getFormatNeedSpace()));
+                                return;
+                            }
                             if (!attempt.beginDelivery()) { cancelClaim(identity, attempt); return; }
                             var payout = GravePayout.select(captured.getItems(), plugin.getConfigFile().getPercentageDrops(), () -> ThreadLocalRandom.current().nextInt(100));
                             List<java.util.concurrent.CompletableFuture<Void>> overflow = new ArrayList<>();

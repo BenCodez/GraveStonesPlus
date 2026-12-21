@@ -1,0 +1,6 @@
+name: LiveProbe
+main: com.bencodez.gravestonesplus.tests.live.LiveProbe
+version: '1'
+api-version: '1.21'
+depend: [GraveStonesPlus]
+folia-supported: true

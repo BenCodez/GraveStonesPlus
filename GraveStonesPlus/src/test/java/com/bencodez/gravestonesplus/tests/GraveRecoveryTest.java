@@ -232,8 +232,58 @@ class GraveRecoveryTest {
         assertFalse(record.isDestroyed());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"replacement", "successor", "untagged", "conflict", "pending", "owned"})
+    void delayedCleanupChecksOwnershipAndMaterial(String mode) {
+        GraveStonesPlus plugin = mock(GraveStonesPlus.class, RETURNS_DEEP_STUBS);
+        Block block = mock(Block.class);
+        when(block.getType()).thenReturn(mode.equals("replacement") ? Material.STONE : Material.CHEST);
+        GravesConfig record = record(false, "CHEST", block);
+        when(record.getLocation().getWorld().isChunkLoaded(anyInt(), anyInt())).thenReturn(true);
+        Grave grave = new Grave(plugin, record);
+        when(plugin.getName()).thenReturn("GraveStonesPlus");
+        String identity = com.bencodez.gravestonesplus.graves.GraveIdentity.of(record);
+        when(plugin.getStorageManager().isRecreationPending(identity)).thenReturn(mode.equals("pending"));
+        var chunk = mock(org.bukkit.Chunk.class);
+        when(block.getChunk()).thenReturn(chunk);
+        var tags = mock(org.bukkit.persistence.PersistentDataContainer.class);
+        when(chunk.getPersistentDataContainer()).thenReturn(tags);
+        var tile = mock(org.bukkit.block.TileState.class);
+        when(block.getState()).thenReturn(tile);
+        var tileTags = mock(org.bukkit.persistence.PersistentDataContainer.class);
+        when(tile.getPersistentDataContainer()).thenReturn(tileTags);
+        when(tileTags.get(any(), eq(org.bukkit.persistence.PersistentDataType.STRING)))
+                .thenReturn(mode.equals("untagged") ? null : mode.equals("conflict") ? "other" : identity);
+        var metadata = mock(org.bukkit.metadata.MetadataValue.class);
+        when(metadata.getOwningPlugin()).thenReturn(plugin);
+        when(metadata.value()).thenReturn(mode.equals("successor") ? mock(Grave.class) : grave);
+        when(block.getMetadata("Grave")).thenReturn(java.util.List.of(metadata));
+        grave.removeSkull();
+        ArgumentCaptor<Runnable> callback = ArgumentCaptor.forClass(Runnable.class);
+        verify(plugin.getBukkitScheduler()).runTask(eq(plugin), callback.capture(), eq(record.getLocation()));
+        callback.getValue().run();
+        verify(block, times(mode.equals("owned") ? 1 : 0)).setType(Material.AIR);
+        verify(tags, times(mode.equals("owned") ? 1 : 0)).remove(any());
+    }
+
+    @Test void foliaShutdownDetachesInsteadOfRemovingEntitiesOffRegion() throws Exception {
+        GraveStonesPlus plugin = mock(GraveStonesPlus.class, RETURNS_DEEP_STUBS);
+        Grave grave = spy(new Grave(plugin, record(false, "CHEST", mock(Block.class))));
+        var line = mock(com.bencodez.advancedcore.api.hologram.Hologram.class);
+        setField(grave, "topHologram", line);
+        when(plugin.getBukkitScheduler().getFoliaLib().isFolia()).thenReturn(true);
+        when(plugin.activeGraveSnapshot()).thenReturn(java.util.List.of(grave));
+        doCallRealMethod().when(plugin).onUnLoad();
+        plugin.onUnLoad();
+        verify(plugin.getHologramHandler()).remove(line, false);
+        verify(grave).removeTimer();
+        verify(grave).removeHologram();
+        verify(grave, never()).removeHologramsAround();
+        verify(line, never()).kill();
+    }
+
     private static void setField(Object target, String name, Object value) throws Exception {
-        Field field = GraveStonesPlus.class.getDeclaredField(name);
+        Field field = (target instanceof Grave ? Grave.class : GraveStonesPlus.class).getDeclaredField(name);
         field.setAccessible(true);
         field.set(target, value);
     }

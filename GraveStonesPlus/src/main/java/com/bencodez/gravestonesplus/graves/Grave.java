@@ -356,12 +356,33 @@ public class Grave {
 	 * Removes the world marker block (legacy method name kept).
 	 */
 	public void removeSkull() {
+        String identity = GraveIdentity.of(gravesConfig);
+        if (identity == null) return;
+        boolean retired = remove || gravesConfig.isDestroyed();
 		plugin.getBukkitScheduler().runTask(plugin, new Runnable() {
 
 			@Override
-			public void run() {
-				Block block = gravesConfig.getLocation().getBlock();
-				block.setType(Material.AIR);
+            public void run() {
+                var storage = plugin.getStorageManager();
+                if (!identity.equals(GraveIdentity.of(gravesConfig))
+                        || retired && !remove && !gravesConfig.isDestroyed()
+                        || storage != null && storage.isRecreationPending(identity)) return;
+				Location target = gravesConfig.getLocation();
+                if (target.getWorld() == null || !target.getWorld().isChunkLoaded(
+                        target.getBlockX() >> 4, target.getBlockZ() >> 4)) return;
+                Block block = target.getBlock();
+                boolean owns = block.getMetadata("Grave").stream()
+                        .anyMatch(entry -> entry.getOwningPlugin() == plugin && entry.value() == Grave.this);
+                if (!owns || !isValid() || GraveMarkerCleanup.hasConflictingIdentity(plugin, block, identity)) return;
+                var key = GraveMarkerCleanup.positionKey(plugin, block);
+                var tags = block.getChunk().getPersistentDataContainer();
+                if (block.getState() instanceof org.bukkit.block.TileState tile) {
+                    if (!identity.equals(tile.getPersistentDataContainer().get(GraveMarkerCleanup.identityKey(plugin),
+                            org.bukkit.persistence.PersistentDataType.STRING))) return;
+                } else if (!identity.equals(tags.get(key, org.bukkit.persistence.PersistentDataType.STRING))) return;
+                block.removeMetadata("Grave", plugin);
+                tags.remove(key);
+                block.setType(Material.AIR);
 			}
 		}, gravesConfig.getLocation());
 	}

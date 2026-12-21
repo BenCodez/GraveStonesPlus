@@ -39,7 +39,7 @@ final class ClaimHarness implements AutoCloseable {
     final org.bukkit.World world;
 
     ClaimHarness() throws Exception {
-        var type = Class.forName("com.bencodez.gravestonesplus.graves.GraveActionsTest$Harness");
+        var type = Class.forName("com.bencodez.gravestonesplus.tests.graves.GraveActionsTest$Harness");
         var constructor = type.getDeclaredConstructor(); constructor.setAccessible(true);
         delegate = constructor.newInstance();
         config = field(delegate, "config"); scheduler = field(delegate, "scheduler");

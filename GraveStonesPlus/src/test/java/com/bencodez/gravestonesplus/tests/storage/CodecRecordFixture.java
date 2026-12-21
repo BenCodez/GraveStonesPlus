@@ -17,7 +17,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import com.bencodez.gravestonesplus.storage.*;
 
-class CodecRecordFixture {
+public class CodecRecordFixture {
     @TempDir Path directory;
     void availableWorld(org.mockito.MockedStatic<Bukkit> bukkit) {
         var world = mock(World.class); UUID id = UUID.fromString("00000000-0000-4000-8000-000000000002");
@@ -27,7 +27,7 @@ class CodecRecordFixture {
     public static final class StoredItem extends ItemStack implements Serializable {
         private static final long serialVersionUID = 1L;
         final String label;
-        StoredItem(String label) { super(Material.STONE); this.label = label; }
+        public StoredItem(String label) { super(Material.STONE); this.label = label; }
         @Override public StoredItem clone() { return new StoredItem(label); }
         @Override public Map<String,Object> serialize() { return Map.of("label",label); }
         public static StoredItem deserialize(Map<String,Object> data) { return new StoredItem(data.get("label").toString()); }

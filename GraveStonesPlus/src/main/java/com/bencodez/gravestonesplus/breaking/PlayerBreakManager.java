@@ -1,12 +1,13 @@
 package com.bencodez.gravestonesplus.breaking;
 
+import java.util.Iterator;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
-import com.bencodez.simpleapi.folialib.wrapper.task.WrappedTask;
+import org.bukkit.scheduler.BukkitTask;
 
 import com.bencodez.gravestonesplus.GraveStonesPlus;
 import com.bencodez.gravestonesplus.graves.Grave;
@@ -55,8 +56,10 @@ public class PlayerBreakManager {
 	/**
 	 * Repeating cleanup and progress task.
 	 */
-	private WrappedTask task;
+	private BukkitTask task;
+    private com.bencodez.simpleapi.folialib.wrapper.task.WrappedTask ownedTask;
     private volatile long generation;
+    private final java.util.concurrent.atomic.AtomicLong authorizationGeneration = new java.util.concurrent.atomic.AtomicLong();
 
 	/**
 	 * Creates the manager.
@@ -72,8 +75,8 @@ public class PlayerBreakManager {
 	 */
 	public void start() {
 		stop();
-		final long expected = ++generation;
-        task = plugin.getBukkitScheduler().getFoliaLib().getImpl().runTimer(() -> {
+        final long expected = ++generation;
+        ownedTask = plugin.getBukkitScheduler().getFoliaLib().getImpl().runTimer(() -> {
             if (generation == expected) tick();
         }, 1L, 2L);
 	}
@@ -83,6 +86,8 @@ public class PlayerBreakManager {
 	 */
 	public void stop() {
         generation++;
+        invalidateAuthorization();
+        if (ownedTask != null) { ownedTask.cancel(); ownedTask = null; }
 		if (task != null) {
 			task.cancel();
 			task = null;
@@ -91,6 +96,12 @@ public class PlayerBreakManager {
 		ownerActiveBreaks.clear();
 		ownerLastCompleted.clear();
 	}
+
+    /** Reload invalidates completed proofs as well as in-progress attempts. */
+    public void invalidateAuthorization() {
+        authorizationGeneration.incrementAndGet();
+        activeBreaks.clear(); ownerActiveBreaks.clear(); ownerLastCompleted.clear();
+    }
 
 	/**
 	 * Handles a hit on a grave by a player.
@@ -108,7 +119,7 @@ public class PlayerBreakManager {
 			return false;
 		}
 
-		if (grave.getGravesConfig().isDestroyed() || !grave.isValid()) {
+		if (!eligible(player, grave) || !grave.legacyBreakAllowed(player)) {
 			return false;
 		}
 
@@ -122,6 +133,7 @@ public class PlayerBreakManager {
 			active.setGraveId(graveKey);
 			active.setStartTime(now);
 			active.setLastHitTime(now);
+			active.setAuthorizationGeneration(authorizationGeneration.get());
 			activeBreaks.put(player.getUniqueId(), active);
 
 			sendStartMessage(player);
@@ -132,8 +144,7 @@ public class PlayerBreakManager {
 		active.setLastHitTime(now);
 
 		if ((now - active.getStartTime()) >= getRequiredBreakTime().getMillis()) {
-			completeBreak(player, grave);
-			activeBreaks.remove(player.getUniqueId());
+			if (activeBreaks.remove(player.getUniqueId(), active)) completeBreak(player, grave, active);
 			return true;
 		}
 
@@ -228,7 +239,8 @@ public class PlayerBreakManager {
         ActiveGraveBreak active = activeBreaks.get(uuid);
         if (active != null) {
             Grave grave = getGraveByKey(active.getGraveId());
-            if (!eligible(player, grave)) activeBreaks.remove(uuid, active);
+            if (active.getAuthorizationGeneration() != authorizationGeneration.get() || !eligible(player, grave)
+                    || (!plugin.canRecover(grave, player) && !grave.legacyBreakAllowed(player))) activeBreaks.remove(uuid, active);
             else if (isTimedOut(active, getHitTimeout(), now)) { sendCancelledMessage(player); activeBreaks.remove(uuid, active); }
             else if (plugin.getConfigFile().isBreakOtherGravesActionBarMessage()) sendProgress(player, active);
         }
@@ -245,7 +257,7 @@ public class PlayerBreakManager {
         }
     }
     private boolean eligible(Player player, Grave grave) {
-        return player.isOnline() && grave != null && !grave.isRemove() && !grave.getGravesConfig().isDestroyed() && grave.getDistance(player) >= 0 && grave.getDistance(player) <= 7;
+        return player.isOnline() && plugin.isLiveGrave(grave) && grave.getDistance(player) >= 0 && grave.getDistance(player) <= 7;
     }
 
 	/**
@@ -260,7 +272,7 @@ public class PlayerBreakManager {
 			return false;
 		}
 
-		if (grave.getGravesConfig().isDestroyed() || !grave.isValid()) {
+		if (!plugin.isLiveGrave(grave)) {
 			return false;
 		}
 
@@ -352,7 +364,7 @@ public class PlayerBreakManager {
 	 * @param grave  Grave
 	 */
 	private void completeOwnerBreak(Player player, Grave grave) {
-		if (grave == null || !grave.isValid() || grave.getGravesConfig().isDestroyed()) {
+		if (grave == null || !plugin.isLiveGrave(grave)) {
 			return;
 		}
 
@@ -373,6 +385,7 @@ public class PlayerBreakManager {
 		final UUID playerUUID = player.getUniqueId();
 		ownerLastCompleted.put(playerUUID, System.currentTimeMillis());
 
+		// Cleanup changes only UUID timestamps and must not depend on a live entity.
 		plugin.getBukkitScheduler().runTaskLater(plugin, () -> {
 			Long last = ownerLastCompleted.get(playerUUID);
 			if (last != null) {
@@ -409,19 +422,31 @@ public class PlayerBreakManager {
 	 * @param player Player
 	 * @param grave  Grave
 	 */
-	private void completeBreak(Player player, Grave grave) {
-		if (grave == null || !grave.isValid() || grave.getGravesConfig().isDestroyed()) {
+	private void completeBreak(Player player, Grave grave, ActiveGraveBreak active) {
+		if (active.getAuthorizationGeneration() != authorizationGeneration.get() || !eligible(player, grave) || !grave.legacyBreakAllowed(player)) {
 			return;
 		}
 
-		grave.claim(player);
+		grave.claimAfterTimedBreak(player, new CompletedBreak(player, grave, active));
 
-		if (plugin.getConfigFile().isBreakOtherGravesSendMessage()) {
-			player.sendMessage(
-					MessageAPI.colorize(MessageAPI.replacePlaceHolder(plugin.getConfigFile().getFormatGraveBrokeOther(),
-							"%player%", grave.getGravesConfig().getPlayerName())));
-		}
 	}
+
+    /** Only the manager can mint this proof after the timed hit path completes. */
+    public final class CompletedBreak {
+        private final UUID playerId;
+        private final String graveId;
+        private final long expectedGeneration, elapsedMillis;
+        private CompletedBreak(Player player, Grave grave, ActiveGraveBreak active) {
+            playerId = player.getUniqueId(); graveId = buildGraveKey(grave);
+            expectedGeneration = active.getAuthorizationGeneration(); elapsedMillis = System.currentTimeMillis() - active.getStartTime();
+        }
+        public boolean allows(Player player, Grave grave) {
+            return plugin.getPlayerBreakManager() == PlayerBreakManager.this
+                    && authorizationGeneration.get() == expectedGeneration && playerId.equals(player.getUniqueId())
+                    && graveId.equals(buildGraveKey(grave)) && elapsedMillis >= getRequiredBreakTime().getMillis()
+                    && eligible(player, grave) && grave.legacyBreakAllowed(player);
+        }
+    }
 
 	/**
 	 * Sends a start message to the player.
@@ -515,7 +540,7 @@ public class PlayerBreakManager {
 			return null;
 		}
 
-		for (Grave grave : new java.util.ArrayList<>(plugin.getGraves())) {
+		for (Grave grave : plugin.activeGraveSnapshot()) {
 			if (grave != null && grave.getGravesConfig() != null && graveKey.equals(buildGraveKey(grave))) {
 				return grave;
 			}
@@ -563,5 +588,6 @@ public class PlayerBreakManager {
 		 * Last hit time in milliseconds.
 		 */
 		private long lastHitTime;
+        private long authorizationGeneration;
 	}
 }

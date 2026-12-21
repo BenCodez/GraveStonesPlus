@@ -43,7 +43,7 @@ public final class LiveProbe extends JavaPlugin implements Listener {
 
     @EventHandler public void join(PlayerJoinEvent event) {
         Player player = event.getPlayer();
-        later(player, 3, () -> {
+        later(player, 6, () -> {
             require(plugin.getStorageManager().isMySQL() == scenario.startsWith("mysql"), "storage mismatch");
             if (scenario.endsWith("-death")) {
                 require(plugin.getGraves(player).isEmpty(), "dirty fixture");
@@ -56,13 +56,21 @@ public final class LiveProbe extends JavaPlugin implements Listener {
                 Grave grave = checkRecord(player);
                 require(player.getInventory().isEmpty() && player.getTotalExperience() == 0, "premature reward");
                 cancelNext = true;
-                grave.claim(player);
-                later(player, 3, () -> {
+                grave.claimAsync(player).whenComplete((result, error) -> later(player, 2, () -> {
+                    require(error == null && result == com.bencodez.gravestonesplus.graves.ClaimResult.DENIED,
+                            "unexpected cancellation result " + result + " " + error);
                     require(cancelled && checkRecord(player) == grave, "cancelled claim changed grave");
                     require(player.getInventory().isEmpty() && player.getTotalExperience() == 0, "cancelled payout");
-                    grave.claim(player);
-                    later(player, 5, () -> checkPaid(player));
-                });
+                    var first = grave.claimAsync(player);
+                    var duplicate = grave.claimAsync(player);
+                    first.thenCombine(duplicate, (one, two) -> one.name() + "/" + two.name())
+                            .whenComplete((outcome, failure) -> later(player, 2, () -> {
+                                require(failure == null && java.util.Set.of("COMPLETED/DENIED", "DENIED/COMPLETED",
+                                        "COMPLETED/HELD", "HELD/COMPLETED").contains(outcome),
+                                        "claim results " + outcome + " " + failure);
+                                checkPaid(player);
+                            }));
+                }));
             } else checkPaid(player);
         });
     }

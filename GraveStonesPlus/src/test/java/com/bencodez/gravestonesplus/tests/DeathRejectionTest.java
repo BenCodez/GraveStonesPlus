@@ -26,6 +26,11 @@ class DeathRejectionTest {
         final List<ItemStack> drops = new ArrayList<>();
         final PlayerDeathListener listener = new PlayerDeathListener(plugin);
         Fixture() {
+            when(plugin.getGraveRestoration()).thenReturn(null);
+            when(world.getUID()).thenReturn(UUID.randomUUID());
+            var capture = mock(com.bencodez.gravestonesplus.storage.GraveStorageManager.FlatDeath.class);
+            when(plugin.getStorageManager().prepareFlatDeath(any())).thenReturn(capture);
+            doAnswer(call -> { ((Runnable) call.getArgument(0)).run(); return true; }).when(capture).capture(any());
             when(plugin.getLogger()).thenReturn(Logger.getAnonymousLogger());
             when(plugin.isEnabled()).thenReturn(true);
             when(plugin.getStorageManager().isMySQL()).thenReturn(false);
@@ -69,19 +74,19 @@ class DeathRejectionTest {
     }
     @Test void earlyLocationCallbackLeavesNativeDropsAndExperience() {
         Fixture f = new Fixture();
-        var scheduler = f.plugin.getBukkitScheduler();
+        var scheduler = f.plugin.getBukkitScheduler().getFoliaLib().getImpl();
         doAnswer(call -> {
             ((Runnable) call.getArgument(1)).run();
             return null;
-        }).when(scheduler).runTaskLater(eq(f.plugin), any(Runnable.class), eq(2L), any(Location.class));
-        f.listener.onPlayerDeath(f.event);
+        }).when(scheduler).runAtLocationTimer(any(Location.class), any(Runnable.class), eq(2L), eq(1L), eq(java.util.concurrent.TimeUnit.SECONDS));
+        assertThrows(java.util.concurrent.RejectedExecutionException.class, () -> f.listener.onPlayerDeath(f.event));
         f.assertNativePreserved();
     }
     @Test void schedulerRejectionPreservesNativeRewards() {
         Fixture f = new Fixture();
-        var scheduler = f.plugin.getBukkitScheduler();
+        var scheduler = f.plugin.getBukkitScheduler().getFoliaLib().getImpl();
         doThrow(new java.util.concurrent.RejectedExecutionException("synthetic rejection"))
-            .when(scheduler).runTaskLater(eq(f.plugin), any(Runnable.class), eq(2L), any(Location.class));
+            .when(scheduler).runAtLocationTimer(any(Location.class), any(Runnable.class), eq(2L), eq(1L), eq(java.util.concurrent.TimeUnit.SECONDS));
         try { f.listener.onPlayerDeath(f.event); } catch (java.util.concurrent.RejectedExecutionException expected) { }
         f.assertNativePreserved();
     }
@@ -101,7 +106,8 @@ class DeathRejectionTest {
     }
     @Test void uninitializedSelectedStoragePreservesNativeRewards() {
         Fixture f = new Fixture();
-        when(f.plugin.getStorageManager()).thenReturn(new com.bencodez.gravestonesplus.storage.GraveStorageManager(f.plugin));
+        var storage = new com.bencodez.gravestonesplus.storage.GraveStorageManager(f.plugin);
+        when(f.plugin.getStorageManager()).thenReturn(storage);
         f.listener.onPlayerDeath(f.event);
         f.assertNativePreserved();
     }
@@ -116,22 +122,22 @@ class DeathRejectionTest {
         when(f.item.hasItemMeta()).thenReturn(true); when(f.item.getItemMeta()).thenReturn(meta);
         when(meta.hasLore()).thenReturn(true); when(meta.getLore()).thenReturn(List.of("keep"));
         when(f.plugin.getConfigFile().getKeepItemsWithLore()).thenReturn("keep");
-        var scheduler = f.plugin.getBukkitScheduler();
+        var scheduler = f.plugin.getBukkitScheduler().getFoliaLib().getImpl();
         doThrow(new java.util.concurrent.RejectedExecutionException("synthetic rejection"))
-            .when(scheduler).runTaskLater(eq(f.plugin), any(Runnable.class), eq(2L), any(Location.class));
+            .when(scheduler).runAtLocationTimer(any(Location.class), any(Runnable.class), eq(2L), eq(1L), eq(java.util.concurrent.TimeUnit.SECONDS));
         try { f.listener.onPlayerDeath(f.event); } catch (java.util.concurrent.RejectedExecutionException expected) { }
         f.assertNativePreserved();
         var respawn = mock(org.bukkit.event.player.PlayerRespawnEvent.class);
         when(respawn.getPlayer()).thenReturn(f.player); f.listener.onRespawn(respawn);
-        verify(scheduler, never()).runTask(eq(f.plugin), any(Runnable.class));
+        verify(f.plugin.getBukkitScheduler(), never()).runTask(eq(f.plugin), any(Runnable.class));
     }
     @Test void admittedRecordFreezesItemAndFinalOwnerBeforeDeferredWork() {
         Fixture f = new Fixture(); ItemStack clone = mock(ItemStack.class);
         when(f.item.clone()).thenReturn(clone);
         List<Runnable> callbacks = new ArrayList<>();
-        var scheduler = f.plugin.getBukkitScheduler();
-        doAnswer(call -> { callbacks.add(call.getArgument(1)); return null; })
-            .when(scheduler).runTaskLater(eq(f.plugin), any(Runnable.class), eq(2L), any(Location.class));
+        var scheduler = f.plugin.getBukkitScheduler().getFoliaLib().getImpl();
+        doAnswer(call -> { callbacks.add(call.getArgument(1)); return mock(com.bencodez.simpleapi.folialib.wrapper.task.WrappedTask.class); })
+            .when(scheduler).runAtLocationTimer(any(Location.class), any(Runnable.class), eq(2L), eq(1L), eq(java.util.concurrent.TimeUnit.SECONDS));
         List<com.bencodez.gravestonesplus.storage.GravesConfig> records = new ArrayList<>();
         try (var construction = mockConstruction(Grave.class, (grave, context) -> {
             var record = (com.bencodez.gravestonesplus.storage.GravesConfig) context.arguments().get(1);
@@ -152,9 +158,9 @@ class DeathRejectionTest {
         var manager = new com.bencodez.gravestonesplus.storage.GraveStorageManager(f.plugin);
         var backend = mock(com.bencodez.gravestonesplus.storage.GraveStorageBackend.class);
         var field = manager.getClass().getDeclaredField("backend"); field.setAccessible(true); field.set(manager, backend);
-        var initialized = manager.getClass().getDeclaredField("initialized"); initialized.setAccessible(true); initialized.setBoolean(manager, true);
+        var initialized = manager.getClass().getDeclaredField("flatInitialized"); initialized.setAccessible(true); initialized.setBoolean(manager, true);
         when(f.plugin.getStorageManager()).thenReturn(manager);
-        doThrow(new IllegalStateException("synthetic close failure")).when(backend).close();
+        doThrow(new IllegalStateException("synthetic close failure")).when(f.plugin.getFeatureIO()).admit();
         assertThrows(IllegalStateException.class, manager::close);
         f.listener.onPlayerDeath(f.event); f.assertNativePreserved();
     }
@@ -168,9 +174,9 @@ class DeathRejectionTest {
     }
     @Test void sameDeferredCreationCannotRunTwiceOrReenterFromChunkLoading() {
         Fixture f = new Fixture(); List<Runnable> callbacks = new ArrayList<>();
-        var scheduler = f.plugin.getBukkitScheduler();
-        doAnswer(call -> { callbacks.add(call.getArgument(1)); return null; })
-            .when(scheduler).runTaskLater(eq(f.plugin), any(Runnable.class), eq(2L), any(Location.class));
+        var scheduler = f.plugin.getBukkitScheduler().getFoliaLib().getImpl();
+        doAnswer(call -> { callbacks.add(call.getArgument(1)); return mock(com.bencodez.simpleapi.folialib.wrapper.task.WrappedTask.class); })
+            .when(scheduler).runAtLocationTimer(any(Location.class), any(Runnable.class), eq(2L), eq(1L), eq(java.util.concurrent.TimeUnit.SECONDS));
         try (var construction = mockConstruction(Grave.class, (grave, context) -> {
             java.util.concurrent.atomic.AtomicBoolean entered = new java.util.concurrent.atomic.AtomicBoolean();
             doAnswer(call -> { if (entered.compareAndSet(false, true)) callbacks.get(0).run(); return null; }).when(grave).loadChunk(false);
@@ -183,10 +189,13 @@ class DeathRejectionTest {
 
     @Test void limitFailureAfterSubmissionPreservesNativeRewardsAndDisarmsCallback() {
         Fixture f = new Fixture(); List<Runnable> callbacks = new ArrayList<>();
-        when(f.plugin.numberOfGraves(f.player.getUniqueId())).thenThrow(new IllegalStateException("synthetic limit failure"));
-        var scheduler = f.plugin.getBukkitScheduler();
-        doAnswer(call -> { callbacks.add(call.getArgument(1)); return null; })
-            .when(scheduler).runTaskLater(eq(f.plugin), any(Runnable.class), eq(2L), any(Location.class));
+        Grave oldest = mock(Grave.class);
+        when(f.plugin.numberOfGraves(f.player.getUniqueId())).thenReturn(10);
+        when(f.plugin.getOldestGrave(f.player.getUniqueId())).thenReturn(oldest);
+        doThrow(new IllegalStateException("synthetic limit failure")).when(oldest).removeGrave(any());
+        var scheduler = f.plugin.getBukkitScheduler().getFoliaLib().getImpl();
+        doAnswer(call -> { callbacks.add(call.getArgument(1)); return mock(com.bencodez.simpleapi.folialib.wrapper.task.WrappedTask.class); })
+            .when(scheduler).runAtLocationTimer(any(Location.class), any(Runnable.class), eq(2L), eq(1L), eq(java.util.concurrent.TimeUnit.SECONDS));
         try { f.listener.onPlayerDeath(f.event); } catch (IllegalStateException expected) { }
         f.assertNativePreserved();
         callbacks.get(0).run();

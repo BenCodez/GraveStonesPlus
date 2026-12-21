@@ -18,6 +18,8 @@ import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import com.bencodez.advancedcore.api.misc.MiscUtils;
 import com.bencodez.gravestonesplus.GraveStonesPlus;
 import com.bencodez.gravestonesplus.graves.Grave;
+import com.bencodez.gravestonesplus.graves.GraveIdentity;
+import com.bencodez.gravestonesplus.graves.GraveMarkerCleanup;
 
 import lombok.Getter;
 import lombok.Setter;
@@ -168,7 +170,14 @@ public class GraveBlockProtectionListener implements Listener {
 
 		event.setCancelled(true);
 
-		restoreIfRemovedNextTick(block);
+		Material type = block.getType();
+		if (type == Material.BARRIER) {
+			restoreIfRemovedNextTick(block, Material.BARRIER);
+		} else if (type == Material.PLAYER_HEAD) {
+			restoreIfRemovedNextTick(block, Material.PLAYER_HEAD);
+		} else if (type == Material.CHEST) {
+			restoreIfRemovedNextTick(block, Material.CHEST);
+		}
 	}
 
 	/**
@@ -244,6 +253,10 @@ public class GraveBlockProtectionListener implements Listener {
 			return false;
 		}
 
+        if (com.bencodez.gravestonesplus.graves.PendingRecreationMarker.protects(plugin, block)) return true;
+        var restoration = plugin.getGraveRestoration();
+        if (restoration != null && restoration.protectsPendingMarker(block)) return true;
+
 		Grave grave = getGrave(block);
 		return grave != null && grave.isValid() && isProtected(block);
 	}
@@ -293,17 +306,33 @@ public class GraveBlockProtectionListener implements Listener {
 	 * Restores a grave marker block on the next tick if it was removed.
 	 *
 	 * @param block    Block
+	 * @param expected Expected material
 	 */
-	private void restoreIfRemovedNextTick(final Block block) {
-		final Grave grave = getGrave(block);
-		if (grave == null) {
+	private void restoreIfRemovedNextTick(final Block block, final Material expected) {
+		if (block == null) {
 			return;
 		}
 
+        // A provisional recreation has no published tile/claim state to reconstruct.
+        // Never let the generic identity-only repair act on its attempt token.
+        if (com.bencodez.gravestonesplus.graves.PendingRecreationMarker.protects(plugin, block)) return;
+        Grave original = getGrave(block);
+        var restoration = plugin.getGraveRestoration();
+        String identity = original != null ? GraveIdentity.of(original.getGravesConfig())
+                : restoration == null ? null : restoration.pendingMarkerIdentity(block, expected);
+
 		plugin.getBukkitScheduler().runTask(plugin, () -> {
-			// The grave may have been claimed/removed since the physics event.
-			// Recovery checks its live state before restoring either air or fluids.
-			grave.recoverMissingMarker();
+            if (!plugin.isEnabled() || identity == null || !block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
+                    || GraveMarkerCleanup.hasConflictingIdentity(plugin, block, identity)) return;
+            if (com.bencodez.gravestonesplus.graves.PendingRecreationMarker.hasAttemptTag(plugin, block)) return;
+            Grave current = getGrave(block);
+            boolean live = current != null && !current.isRemove() && !current.getGravesConfig().isDestroyed()
+                    && identity.equals(GraveIdentity.of(current.getGravesConfig())) && current.isGrave(block);
+            boolean pending = restoration != null && identity.equals(restoration.pendingMarkerIdentity(block, expected));
+			if ((live || pending) && block.getType() == Material.AIR) {
+				block.setType(expected, false);
+                GraveMarkerCleanup.tag(plugin, block, identity);
+			}
 		}, block.getLocation());
 	}
 }

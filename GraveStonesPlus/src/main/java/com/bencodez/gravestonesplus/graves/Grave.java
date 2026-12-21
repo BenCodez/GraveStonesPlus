@@ -20,6 +20,7 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Player;
+import com.bencodez.gravestonesplus.pluginhandles.RecoveryFee;
 import org.bukkit.event.Event;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.inventory.ItemStack;
@@ -1881,6 +1882,7 @@ public class Grave {
         boolean ownsClaim;
         private com.bencodez.gravestonesplus.storage.SqlRecoveryJournal.Reservation sqlRemoval;
         private GraveClaimLedger.PaidPublication terminalPaid;
+        int cost;
         long destroyedAt;
         java.util.UUID recipientId;
         String successMessage = "", displacedMessage = "";
@@ -1927,7 +1929,16 @@ public class Grave {
     }
     private java.util.concurrent.CompletableFuture<ClaimResult> startClaim(Player player,
             com.bencodez.gravestonesplus.breaking.PlayerBreakManager.CompletedBreak proof, boolean nearby) {
+        return startClaim(player, proof, nearby, 0);
+    }
+    public java.util.concurrent.CompletableFuture<ClaimResult> recoverPaid(Player player, int confirmedCost) {
+        if (confirmedCost <= 0) return java.util.concurrent.CompletableFuture.completedFuture(ClaimResult.DENIED);
+        return startClaim(player, null, false, confirmedCost);
+    }
+    private java.util.concurrent.CompletableFuture<ClaimResult> startClaim(Player player,
+            com.bencodez.gravestonesplus.breaking.PlayerBreakManager.CompletedBreak proof, boolean nearby, int cost) {
         var attempt = new ClaimAttempt();
+        attempt.cost = cost;
         var lifecycle = new java.util.concurrent.CompletableFuture<Boolean>();
         lifecycle.whenComplete((value, failure) -> { if (!Boolean.TRUE.equals(value)) attempt.retire(); });
         attempt.completion.whenComplete((result, failure) -> { attempt.releaseUnownedSql(); lifecycle.complete(true); });
@@ -1953,9 +1964,14 @@ public class Grave {
         }
         return attempt.completion.copy();
     }
+    private boolean paidAllowed(Player player, int cost) {
+        return isOwner(player) && player.hasPermission("GraveStonesPlus.RemoteRecovery")
+                && RecoveryFee.price(plugin) == cost;
+    }
     private void beginClaim(Player player, com.bencodez.gravestonesplus.breaking.PlayerBreakManager.CompletedBreak proof,
             boolean nearby, ClaimAttempt attempt) {
         if (!player.isOnline() || !plugin.isEnabled() || !plugin.isLiveGrave(this)
+                || attempt.cost > 0 && !paidAllowed(player, attempt.cost)
                 || !claimAllowed(player, proof) || nearby && !nearbyClaimAllowed(player)) {
             attempt.finish(ClaimResult.DENIED); return;
         }
@@ -2072,7 +2088,7 @@ public class Grave {
                             attempt.displacedMessage = MessageAPI.colorize(plugin.getConfigFile().getFormatItemsNotInGrave());
                             // Check the full captured inventory before rolling chance. Refusal must never
                             // reveal a roll or give a player another chance at the same payout.
-                            if (plugin.getConfigFile().isRequireInventorySpace()
+                            if ((attempt.cost > 0 || plugin.getConfigFile().isRequireInventorySpace())
                                     && !GravePayout.hasRoom(player.getInventory(), captured.getItems())) {
                                 cancelClaim(identity, attempt);
                                 claimFeedback(player, MessageAPI.colorize(plugin.getConfigFile().getFormatNeedSpace()));
@@ -2080,6 +2096,17 @@ public class Grave {
                             }
                             if (!attempt.beginDelivery()) { cancelClaim(identity, attempt); return; }
                             var payout = GravePayout.select(captured.getItems(), plugin.getConfigFile().getPercentageDrops(), () -> ThreadLocalRandom.current().nextInt(100));
+                            if (attempt.cost > 0) {
+                                if (!paidAllowed(player, attempt.cost) || !RecoveryFee.withdraw(player, attempt.cost)) {
+                                    cancelClaim(identity, attempt);
+                                    return;
+                                }
+                                plugin.getLogger().info("Vault recovery debit " + attempt.cost);
+                                if (!plugin.isEnabled() || !player.isOnline() || !plugin.isLiveGrave(this)
+                                        || !paidAllowed(player, attempt.cost) || !claimAllowed(player, proof)
+                                        || !GravePayout.hasRoom(player.getInventory(), captured.getItems()))
+                                    throw new IllegalStateException("Recovery changed during Vault payment");
+                            }
                             List<java.util.concurrent.CompletableFuture<Void>> overflow = new ArrayList<>();
                             boolean displaced = GravePayout.deliver(player, payout, captured.getExp(), item -> {
                                 var handler = plugin.getFullInventoryHandler();
@@ -2090,6 +2117,7 @@ public class Grave {
                             else java.util.concurrent.CompletableFuture.allOf(overflow.toArray(java.util.concurrent.CompletableFuture[]::new))
                                     .whenComplete((unused, deliveryFailure) -> finishOverflowClaim(player, identity, displaced, deliveryFailure, attempt));
                         } catch (RuntimeException payoutFailure) {
+                            if (attempt.cost > 0) plugin.getLogger().severe("Reconcile Vault payment of " + attempt.cost + " against the retained claim");
                             plugin.getLogger().severe("Grave recovery interrupted after durable reservation; automatic replay is blocked. Inspect selected-claims.yml and retained grave data.");
                             finishUnreserved(attempt, ClaimResult.HELD);
                             claimFeedback(player, "\u00a7cRecovery was interrupted. This grave is held for administrator reconciliation; do not retry the payout.");

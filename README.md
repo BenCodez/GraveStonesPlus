@@ -330,3 +330,16 @@ fresh, empty plugin-created InnoDB table named gravestones_graves on a staging
 database. The single insert must fit max_allowed_packet. Check counts, XP,
 equipment and a claim across restart on staging before switching storage.
 Keep the source server offline throughout a cutover to prevent duplicate claims.
+
+### Optional paid remote recovery
+
+On Paper or Spigot, set `RemoteRecoveryCost` to a positive whole number and
+grant `GraveStonesPlus.RemoteRecovery` explicitly. Install Vault and an economy
+provider. Zero (the default) and Folia disable this command. The owner can run
+`/gsp recoverpaid` for a quote, then `/gsp recoverpaid 25` to accept a price of
+25 for the newest grave at command time. Standard claims stay free. The remote permission is independent of the nearby claim command. Owner
+eligibility, events and item-drop probability still apply. Remote recovery
+always requires sufficient free slots. A declined charge gives no rewards.
+A provider exception or interrupted delivery may require manual reconciliation.
+Check the provider transaction history and claim ledger before any refund or
+retry. There is no automatic refund or replay after an uncertain debit.

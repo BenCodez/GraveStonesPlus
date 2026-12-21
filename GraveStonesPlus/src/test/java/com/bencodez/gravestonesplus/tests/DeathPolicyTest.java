@@ -27,6 +27,17 @@ class DeathPolicyTest {
         assertEquals(19, DeathPolicy.limit(data, "arena", 5, "gravestonesplus.limit.vip"::equals));
         assertTrue(DeathPolicy.validate(data).isEmpty());
     }
+    @Test void dottedWorldNameKeepsItsOwnLimitAndAction() throws Exception {
+        var data = new YamlConfiguration();
+        data.loadFromString("WorldRules:\n  survival.1:\n    GraveLimit: 14\n    DeathCauses:\n      FALL: KEEP\n");
+        assertEquals(14, DeathPolicy.limit(data, "survival.1", 4, ignored -> false));
+        assertEquals(DeathPolicy.Action.KEEP, DeathPolicy.action(data, "survival.1", "FALL"));
+        assertTrue(DeathPolicy.validate(data).isEmpty());
+        data.set("WorldRules.survival.1.GraveLimit", -1);
+        assertTrue(DeathPolicy.validate(data).contains("WorldRules.survival.1.GraveLimit"));
+        assertEquals(4, DeathPolicy.limit(data, "survival", 4, ignored -> false));
+        assertEquals(DeathPolicy.Action.GRAVE, DeathPolicy.action(data, "survival.2", "FALL"));
+    }
     @Test void invalidKeysNeverExposeCredentials() {
         var data = new YamlConfiguration();
         data.set("Database.Password", "secret");

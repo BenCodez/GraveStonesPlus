@@ -385,6 +385,15 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 		updateAdvancedCoreHook();
 	}
 
+    private void detachHolograms(Grave grave) {
+        for (com.bencodez.advancedcore.api.hologram.Hologram line :
+                new com.bencodez.advancedcore.api.hologram.Hologram[] {
+                    grave.getTopHologram(), grave.getMiddleHologram(),
+                    grave.getBottomHologram(), grave.getGlowingHologram() }) {
+            if (line != null) getHologramHandler().remove(line, false);
+        }
+    }
+
 	@Override
 	public void onUnLoad() {
 		if (playerBreakManager != null) {
@@ -401,10 +410,15 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 			storageManager.close();
 		}
 
-		for (Grave grave : graves) {
-			grave.removeHologram();
-			grave.removeTimer();
-		}
+        for (Grave grave : new ArrayList<>(graves)) {
+            grave.removeTimer();
+            if (getBukkitScheduler().getFoliaLib().isFolia()) {
+                // Folia has stopped the regions at this point. Do not invoke Entity.remove
+                // here or from AdvancedCore's subsequent global shutdown callback.
+                // Startup removes tagged displays on their region before recreating them.
+                detachHolograms(grave);
+            } else grave.removeHologram();
+        }
 
 		plugin = null;
 	}

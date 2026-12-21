@@ -271,3 +271,16 @@ identity, expiry and region-owner checks. Solid replacements, successors and una
 worlds/chunks remain pending; ordinary blocks are not globally protected. This is
 recoverable reconciliation, not uninterrupted physical protection during the pre-read
 interval. Paid, reserved, removed or expired graves are not automatically recreated.
+
+### Recovery diagnostics
+
+Use `/gsp diagnose` for active and historical counts and the selected storage backend.
+With `GraveStonesPlus.Diagnose` (operators by default), `/gsp diagnose Alex` also checks
+the ten newest records. Marker checks skip unloaded chunks. The ledger status does
+not grant claim permission. Use `/gsp history Alex` with the existing
+`GraveStonesPlus.AllBrokenGraves.Player` permission to browse up to 45 retained
+records, newest first. This uses the existing broken-grave retention period.
+
+Optional `Format.Menu` strings in Config.yml control Location, Died, Removed,
+Teleport, Preview, Restore, Remove and Navigate. Keep trailing spaces in labels
+that precede a time or location.

@@ -43,6 +43,48 @@ class CodecDiskRetentionTest {
             assertEquals(1,restarted.getList(opposite).size());
         }
     }
+    @Test void ownerReadsBothIdentitiesWithoutWaitingForPublication() throws Exception {
+        try (var bukkit = mockStatic(Bukkit.class)) {
+            var fixture = new CodecRecordFixture();
+            fixture.availableWorld(bukkit);
+            var fields = fixture.record(fixture.frame(0));
+            var first = GravesConfig.deserialize(fields);
+            fields.put("Time", 456L);
+            var second = GravesConfig.deserialize(fields);
+            fields.put("Time", 789L);
+            var unrelated = GravesConfig.deserialize(fields);
+            var data = new YamlConfiguration();
+            data.set("graves", List.of(first));
+            var locations = mock(GraveLocations.class, CALLS_REAL_METHODS);
+            doReturn(data).when(locations).getData();
+            locations.loadGraves();
+            var manager = mock(GraveStorageManager.class, CALLS_REAL_METHODS);
+            var field = GraveStorageManager.class.getDeclaredField("backend");
+            field.setAccessible(true);
+            field.set(manager, new FlatFileGraveStorageBackend(locations));
+            var entered = new java.util.concurrent.CountDownLatch(1);
+            var release = new java.util.concurrent.CountDownLatch(1);
+            doAnswer(call -> {
+                entered.countDown();
+                assertTrue(release.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                data.set("graves", call.getArgument(1));
+                return null;
+            }).when(locations).setValue(eq("graves"), any());
+            try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                var writer = executor.submit(() -> locations.setGrave(List.of(second)));
+                try {
+                    assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS));
+                    assertTrue(executor.submit(() -> manager.conflictsWithActive(first)
+                            && manager.conflictsWithActive(second) && !manager.conflictsWithActive(unrelated))
+                            .get(2, java.util.concurrent.TimeUnit.SECONDS));
+                } finally { release.countDown(); }
+                writer.get(3, java.util.concurrent.TimeUnit.SECONDS);
+                assertFalse(manager.conflictsWithActive(first));
+                assertTrue(manager.conflictsWithActive(second));
+            }
+        }
+    }
+
     @Test void workerDoesNotReencodeHealthyOppositeSection() throws Exception {
         try (var bukkit = mockStatic(Bukkit.class)) {
             var fixture = new CodecRecordFixture();

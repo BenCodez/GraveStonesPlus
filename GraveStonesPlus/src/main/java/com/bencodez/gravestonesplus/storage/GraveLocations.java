@@ -10,7 +10,37 @@ import com.bencodez.gravestonesplus.graves.Grave;
 import com.bencodez.simpleapi.file.YMLFile;
 
 public class GraveLocations extends YMLFile {
-    @Override public synchronized void reloadData() { super.reloadData(); }
+    // Readers on a player/region owner must never wait for the file writer's monitor.
+    // Null denotes an unavailable index, including the interval during a reload.
+    private volatile java.util.Set<Object> activeKeys;
+    @Override public synchronized void reloadData() {
+        activeKeys = null;
+        super.reloadData();
+        refreshActiveKeys();
+    }
+
+    private void refreshActiveKeys() {
+        if (getData() != null && (!getData().contains("graves") || getData().isList("graves")))
+            activeKeys = keys(storedRows("graves"));
+    }
+
+    private static java.util.Set<Object> keys(List<?> rows) {
+        java.util.Set<Object> result = new java.util.HashSet<>();
+        for (Object row : rows) {
+            Object key = identity(row);
+            if (key != null) result.add(key);
+        }
+        return java.util.Set.copyOf(result);
+    }
+
+    private java.util.Set<Object> beginPublication(List<?> active) {
+        java.util.Set<Object> next = keys(active);
+        java.util.Set<Object> guarded = new java.util.HashSet<>(next);
+        guarded.addAll(activeKeys == null ? keys(storedRows("graves")) : activeKeys);
+        // Keep both generations protected until the writer acknowledges the new document.
+        activeKeys = java.util.Set.copyOf(guarded);
+        return next;
+    }
 
     private static File storeFile(AdvancedCorePlugin plugin) {
         if (plugin instanceof GraveStonesPlus owner && owner.getFeatureIO() != null)
@@ -19,11 +49,13 @@ public class GraveLocations extends YMLFile {
     }
 	public GraveLocations(AdvancedCorePlugin plugin) {
 		super(plugin, storeFile(plugin), true);
+        refreshActiveKeys();
 	}
 
     private GraveLocations(AdvancedCorePlugin plugin, org.bukkit.configuration.file.FileConfiguration prepared) {
         super(plugin, storeFile(plugin), plugin.getBukkitScheduler(), false);
         setData(prepared);
+        refreshActiveKeys();
     }
     public static GraveLocations prepare(AdvancedCorePlugin plugin, org.bukkit.configuration.file.FileConfiguration data) {
         return new GraveLocations(plugin, data);
@@ -63,11 +95,13 @@ public class GraveLocations extends YMLFile {
         if (broken != null) for (GravesConfig record : broken) current.add(identity(record));
         List<Object> nextActive = snapshotRows("graves", active, held, current);
         List<Object> nextBroken = snapshotRows("brokengraves", broken, held, current);
+        java.util.Set<Object> nextKeys = beginPublication(nextActive);
         getData().set("brokengraves", nextBroken);
         getData().set("graves", nextActive);
         try {
             com.bencodez.gravestonesplus.graves.DurableFeatureState.publishDocument(
                     getdFile().toPath(), getData().saveToString());
+            activeKeys = nextKeys;
         } catch (java.io.IOException failure) {
             throw new java.io.UncheckedIOException("Failed to publish complete grave state", failure);
         }
@@ -84,7 +118,8 @@ public class GraveLocations extends YMLFile {
 	@SuppressWarnings("unchecked")
 	public synchronized List<GravesConfig> loadGraves() {
 		if (getData() != null) {
-			return readable("graves");
+			if (activeKeys == null) refreshActiveKeys();
+            return readable("graves");
 		} else {
 			GraveStonesPlus.getPlugin().debug("Graves.yml: Data == null");
 			return new ArrayList<GravesConfig>();
@@ -185,11 +220,9 @@ public class GraveLocations extends YMLFile {
             this.record = record;
         }
     }
-    synchronized boolean conflictsWithActive(GravesConfig target) {
-        Object key = identity(target);
-        for (Object row : storedRows("graves"))
-            if (java.util.Objects.equals(identity(row), key)) return true;
-        return false;
+    boolean conflictsWithActive(GravesConfig target) {
+        java.util.Set<Object> snapshot = activeKeys;
+        return snapshot == null || snapshot.contains(identity(target));
     }
     private static Object original(Object value) {
         if (!(value instanceof GravesConfig record)) return value;
@@ -227,6 +260,8 @@ public class GraveLocations extends YMLFile {
             }
             getData().set(opposite, oppositeRows);
         }
+        java.util.Set<Object> nextKeys = beginPublication(section.equals("graves") ? replacement : storedRows("graves"));
         setValue(section, replacement);
+        activeKeys = nextKeys;
     }
 }

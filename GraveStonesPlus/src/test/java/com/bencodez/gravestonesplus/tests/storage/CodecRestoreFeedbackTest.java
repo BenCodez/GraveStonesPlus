@@ -21,7 +21,7 @@ class CodecRestoreFeedbackTest {
             var a=GravesConfig.deserialize(fixture.record(fixture.frame(0)));
             var bFields=fixture.record(fixture.frame(0));bFields.put("Destroyed",true);bFields.put("EXP",29);var b=GravesConfig.deserialize(bFields);
             var data=new YamlConfiguration();data.set("graves",collision?List.of(a):List.of());data.set("brokengraves",List.of(b));
-            var locations=mock(GraveLocations.class,CALLS_REAL_METHODS);doReturn(data).when(locations).getData();
+            var locations=mock(GraveLocations.class,CALLS_REAL_METHODS);doReturn(data).when(locations).getData();locations.loadGraves();
             doAnswer(call->{data.set(call.getArgument(0),call.getArgument(1));return null;}).when(locations).setValue(anyString(),any());
             var plugin=mock(GraveStonesPlus.class,RETURNS_DEEP_STUBS);when(plugin.getConfigFile().getGraveDisplayTypeEnum()).thenReturn(GraveDisplayType.CHEST);
             var storage=new GraveStorageManager(plugin);field(storage,"backend",new FlatFileGraveStorageBackend(locations));field(plugin,"storageManager",storage);

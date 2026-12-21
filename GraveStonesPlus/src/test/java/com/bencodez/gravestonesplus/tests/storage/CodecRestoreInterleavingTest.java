@@ -26,7 +26,7 @@ class CodecRestoreInterleavingTest {
             Object storedA=a;
             if(mode.endsWith("Projected")){var raw=new LinkedHashMap<>(a.serialize());raw.put("==",GravesConfig.class.getName());storedA=raw;}
             data.set("graves",List.of(storedA));data.set("brokengraves",List.of(b));Path file=directory.resolve("collision.yml");data.save(file.toFile());String original=Files.readString(file);
-            var locations=mock(GraveLocations.class,CALLS_REAL_METHODS);doReturn(data).when(locations).getData();doNothing().when(locations).saveData();
+            var locations=mock(GraveLocations.class,CALLS_REAL_METHODS);doReturn(data).when(locations).getData();locations.loadGraves();doNothing().when(locations).saveData();
             var writes=new java.util.concurrent.atomic.AtomicInteger();doAnswer(call->{writes.incrementAndGet();data.set(call.getArgument(0),call.getArgument(1));data.save(file.toFile());return null;}).when(locations).setValue(anyString(),any());
             var plugin=mock(GraveStonesPlus.class,RETURNS_DEEP_STUBS);var storage=new GraveStorageManager(plugin);field(storage,"backend",new FlatFileGraveStorageBackend(locations));field(plugin,"storageManager",storage);
             var existing=new Grave(plugin,a);var target=spy(new Grave(plugin,b));target.setLastClick(98L);var marker=new java.util.concurrent.atomic.AtomicInteger();doAnswer(call->{marker.incrementAndGet();return null;}).when(target).createGrave();
@@ -48,7 +48,7 @@ class CodecRestoreInterleavingTest {
             var raw=fixture.record(fixture.frame(0));raw.put("Destroyed",true);raw.put("DestroyedTime",200L);
             var healthy=GravesConfig.deserialize(raw);var data=new YamlConfiguration();data.set("graves",List.of());data.set("brokengraves",List.of(healthy));
             Path file=directory.resolve("Graves.yml");data.save(file.toFile());
-            var locations=mock(GraveLocations.class,CALLS_REAL_METHODS);doReturn(data).when(locations).getData();doNothing().when(locations).saveData();var writes=new ArrayList<String>();
+            var locations=mock(GraveLocations.class,CALLS_REAL_METHODS);doReturn(data).when(locations).getData();locations.loadGraves();doNothing().when(locations).saveData();var writes=new ArrayList<String>();
             doAnswer(call->{data.set(call.getArgument(0),call.getArgument(1));data.save(file.toFile());writes.add(Files.readString(file));return null;}).when(locations).setValue(anyString(),any());
             var plugin=mock(GraveStonesPlus.class,RETURNS_DEEP_STUBS);var storage=new GraveStorageManager(plugin);field(storage,"backend",new FlatFileGraveStorageBackend(locations));
             field(plugin,"storageManager",storage);field(plugin,"gravesConfig",locations);

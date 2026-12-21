@@ -134,6 +134,12 @@ public class GraveStorageManager {
     private Recovery latestPrepared;
     private boolean recovering;
     private boolean restorationLoading;
+    private volatile boolean flatInitialized;
+    public synchronized boolean hasInitializedBackend() {
+        if (backend == null || closeRequested || backendClosed) return false;
+        return isMySQL() ? sqlJournal != null && sqlJournal.isReady() && backendReady.isDone() && !backendReady.isCompletedExceptionally()
+                && Boolean.TRUE.equals(backendReady.getNow(false)) : flatInitialized;
+    }
     private boolean closeRequested;
     private boolean backendClosed;
     public synchronized void beginRestoration() { restorationLoading = true; }
@@ -302,7 +308,10 @@ public class GraveStorageManager {
             SqlRecoveryJournal journal = new SqlRecoveryJournal(plugin.getFeatureIO(), backend,
                     plugin.getFeatureIO().storeRoot(plugin.getDataFolder().toPath()).resolve("sql-recovery"), message -> plugin.getLogger().severe(message));
             synchronized (this) { sqlJournal = journal; }
-        } else backend.init();
+        } else {
+            backend.init();
+            flatInitialized = true;
+        }
 	}
 
 	/**

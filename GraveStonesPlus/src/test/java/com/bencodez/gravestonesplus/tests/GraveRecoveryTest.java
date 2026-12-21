@@ -280,8 +280,24 @@ class GraveRecoveryTest {
         }
     }
 
+    @Test void foliaShutdownDetachesInsteadOfRemovingEntitiesOffRegion() throws Exception {
+        GraveStonesPlus plugin = mock(GraveStonesPlus.class, RETURNS_DEEP_STUBS);
+        Grave grave = spy(new Grave(plugin, record(false, "CHEST", mock(Block.class))));
+        var line = mock(com.bencodez.advancedcore.api.hologram.Hologram.class);
+        setField(grave, "topHologram", line);
+        when(plugin.getBukkitScheduler().getFoliaLib().isFolia()).thenReturn(true);
+        when(plugin.activeGraveSnapshot()).thenReturn(java.util.List.of(grave));
+        doCallRealMethod().when(plugin).onUnLoad();
+        plugin.onUnLoad();
+        verify(plugin.getHologramHandler()).remove(line, false);
+        verify(grave).removeTimer();
+        verify(grave).removeHologram();
+        verify(grave, never()).removeHologramsAround();
+        verify(line, never()).kill();
+    }
+
     private static void setField(Object target, String name, Object value) throws Exception {
-        Field field = GraveStonesPlus.class.getDeclaredField(name);
+        Field field = (target instanceof Grave ? Grave.class : GraveStonesPlus.class).getDeclaredField(name);
         field.setAccessible(true);
         field.set(target, value);
     }

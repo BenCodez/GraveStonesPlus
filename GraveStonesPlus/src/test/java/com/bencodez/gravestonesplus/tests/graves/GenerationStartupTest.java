@@ -32,12 +32,15 @@ class GenerationStartupTest {
     }
     @Test void unloadBeforeReadyDispatchAndStaleCallbackNeverCreateEmptySelectedFiles() throws Exception {
         try(var h=new ClaimHarness()) {
+            var enabled = new java.util.concurrent.atomic.AtomicBoolean(true);
+            // Readiness may still be dispatching on the worker. Never restub its shared plugin mock.
+            when(h.plugin.isEnabled()).thenAnswer(call -> enabled.get());
             install(h);h.plugin.onPostLoad();var old=h.plugin.getFeatureIO();assertTrue(await(old.ready()));
             for(int n=0;n<100&&h.ownerWork.isEmpty();n++)Thread.sleep(5);
-            assertFalse(h.ownerWork.isEmpty());when(h.plugin.isEnabled()).thenReturn(false);h.plugin.onUnLoad();
-            assertTrue(old.isGenerationReleased());when(h.plugin.isEnabled()).thenReturn(true);
+            assertFalse(h.ownerWork.isEmpty());enabled.set(false);h.plugin.onUnLoad();
+            assertTrue(old.isGenerationReleased());enabled.set(true);
             h.plugin.onPostLoad();var next=h.plugin.getFeatureIO();assertTrue(await(next.ready()));
-            when(h.plugin.isEnabled()).thenReturn(false);h.plugin.onUnLoad();h.drain();
+            enabled.set(false);h.plugin.onUnLoad();h.drain();
             assertTrue(next.isGenerationReleased());assertFalse(Files.exists(directory.resolve("Graves.yml")));
             verify(h.events,never()).disablePlugin(h.plugin);
         }

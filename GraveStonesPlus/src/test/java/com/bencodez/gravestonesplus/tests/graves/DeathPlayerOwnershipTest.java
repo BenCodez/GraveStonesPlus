@@ -126,6 +126,7 @@ class DeathPlayerOwnershipTest {
             var backend = mock(com.bencodez.gravestonesplus.storage.GraveStorageManager.class);
             when(h.plugin.getStorageManager()).thenReturn(backend);
             var capture = mock(com.bencodez.gravestonesplus.storage.GraveStorageManager.FlatDeath.class);
+            when(backend.hasInitializedBackend()).thenReturn(true);
             when(backend.prepareFlatDeath(any())).thenReturn(capture);
             doAnswer(call -> { ((Runnable) call.getArgument(0)).run(); return true; }).when(capture).capture(any());
         }

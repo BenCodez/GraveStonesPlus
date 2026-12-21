@@ -160,6 +160,8 @@ public class PlayerDeathListener implements Listener {
         org.bukkit.Bukkit.getPluginManager().callEvent(placement);
         if (placement.isCancelled() || !plugin.isEnabled() || event.getKeepInventory()) return;
 
+        final com.bencodez.gravestonesplus.storage.GraveStorageManager storage = plugin.getStorageManager();
+        if (storage == null || !storage.hasInitializedBackend()) return;
         PlayerInventory inv = event.getEntity().getInventory();
 
 		// Important improvement: Define the placeholder map here and use it inside

@@ -1,4 +1,5 @@
 package com.bencodez.gravestonesplus.tests.graves;
+import com.bencodez.gravestonesplus.events.GravePlacementEvent;
 
 import com.bencodez.gravestonesplus.graves.*;
 
@@ -495,6 +496,34 @@ class DeathPlayerOwnershipTest {
             verify(h.ownerInventory, never()).setItem(anyInt(), any());
             when(h.owner.isDead()).thenReturn(false); respawn(listener, h.owner); h.drain();
             verify(h.ownerInventory).setItem(4, h.cloned);
+        }
+    }
+    @Test void protectionVetoPreservesNativeDropsAndXpBeforeAnyCreation() throws Exception {
+        try (var h = new GraveActionsTest.Harness()) {
+            when(h.owner.hasPermission("GraveStonesPlus.AllowGrave")).thenReturn(true);
+            when(h.ownerInventory.getContents()).thenReturn(new ItemStack[] { h.stored });
+            when(h.world.getMinHeight()).thenReturn(-64);
+            when(h.world.getMaxHeight()).thenReturn(320);
+            Block block = mock(Block.class);
+            when(block.isEmpty()).thenReturn(true);
+            when(h.world.getBlockAt(any(Location.class))).thenReturn(block);
+            when(h.world.getBlockAt(anyInt(), anyInt(), anyInt())).thenReturn(block);
+            var event = mock(PlayerDeathEvent.class);
+            when(event.getEntity()).thenReturn(h.owner);
+            var drops = new ArrayList<>(List.of(h.stored));
+            when(event.getDrops()).thenReturn(drops);
+            doAnswer(call -> {
+                GravePlacementEvent placement = call.getArgument(0);
+                placement.getTarget().setX(777);
+                assertEquals(1, placement.getTarget().getBlockX());
+                placement.setCancelled(true);
+                return null;
+            }).when(h.events).callEvent(any(GravePlacementEvent.class));
+            new PlayerDeathListener(h.plugin).onPlayerDeath(event);
+            verify(h.events).callEvent(any(GravePlacementEvent.class));
+            verify(event, never()).setDroppedExp(anyInt());
+            assertEquals(List.of(h.stored), drops);
+            assertTrue(h.regionWork.isEmpty());
         }
     }
     @Test void expiredDuringCreationIsNotRepublishedOrAnnounced() throws Exception {

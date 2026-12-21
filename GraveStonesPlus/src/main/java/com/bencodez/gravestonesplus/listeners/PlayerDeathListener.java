@@ -26,6 +26,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 
 import com.bencodez.gravestonesplus.GraveStonesPlus;
 import com.bencodez.gravestonesplus.events.GraveRemoveReason;
+import com.bencodez.gravestonesplus.events.GravePlacementEvent;
 import com.bencodez.gravestonesplus.graves.Grave;
 import com.bencodez.gravestonesplus.graves.GraveCreationTask;
 import com.bencodez.gravestonesplus.nbt.NBTRule;
@@ -152,7 +153,11 @@ public class PlayerDeathListener implements Listener {
 			return;
 		}
 
-		PlayerInventory inv = event.getEntity().getInventory();
+		GravePlacementEvent placement = new GravePlacementEvent(entity, emptyBlock);
+        org.bukkit.Bukkit.getPluginManager().callEvent(placement);
+        if (placement.isCancelled() || !plugin.isEnabled() || event.getKeepInventory()) return;
+
+        PlayerInventory inv = event.getEntity().getInventory();
 
 		// Important improvement: Define the placeholder map here and use it inside
 		// processItem

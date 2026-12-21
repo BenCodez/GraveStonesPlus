@@ -300,3 +300,12 @@ Operators with `GraveStonesPlus.Diagnose` can use
 For example, `/gsp search * blocked` shows indexed graves with a ledger hold or
 incomplete identity. Records still waiting for storage restoration are outside this
 search. The command reads metadata only and never loads chunks or grants recovery.
+
+### Placement protection API
+
+Protection integrations can cancel `GravePlacementEvent` when a proposed death
+marker falls inside a protected area. The event runs on the dying player's owner
+before grave admission, limit eviction, or consumption of drops and XP.
+`getTarget()` gives a defensive copy. Cancellation leaves native death handling
+intact. The event covers ordinary death placement only. Admin generation and
+restoration are separate paths. Use `GraveClaimEvent` for recovery policy.

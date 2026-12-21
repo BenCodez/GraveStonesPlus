@@ -266,6 +266,20 @@ class GraveRecoveryTest {
         verify(tags, times(mode.equals("owned") ? 1 : 0)).remove(any());
     }
 
+    @Test void failedProfileLookupStillOffersRecoveryIcon() throws Exception {
+        GraveStonesPlus plugin = mock(GraveStonesPlus.class, RETURNS_DEEP_STUBS);
+        when(plugin.getConfigFile().getGraveDisplayTypeEnum()).thenReturn(GraveDisplayType.PLAYER_HEAD);
+        Grave grave = new Grave(plugin, record(true, "PLAYER_HEAD", mock(Block.class)));
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class);
+                MockedConstruction<ItemBuilder> builders = mockConstruction(ItemBuilder.class)) {
+            bukkit.when(() -> Bukkit.getOfflinePlayer(any(UUID.class))).thenThrow(new IllegalStateException("429"));
+            var method = Grave.class.getDeclaredMethod("recoveryMenuIcon");
+            method.setAccessible(true);
+            assertSame(method.invoke(grave), builders.constructed().getFirst());
+            verifyNoInteractions(builders.constructed().getFirst());
+        }
+    }
+
     @Test void foliaShutdownDetachesInsteadOfRemovingEntitiesOffRegion() throws Exception {
         GraveStonesPlus plugin = mock(GraveStonesPlus.class, RETURNS_DEEP_STUBS);
         Grave grave = spy(new Grave(plugin, record(false, "CHEST", mock(Block.class))));

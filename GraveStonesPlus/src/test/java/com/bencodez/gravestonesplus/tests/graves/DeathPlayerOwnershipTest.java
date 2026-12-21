@@ -1,4 +1,5 @@
 package com.bencodez.gravestonesplus.tests.graves;
+import com.bencodez.gravestonesplus.events.GravePlacementEvent;
 
 import com.bencodez.gravestonesplus.graves.*;
 
@@ -38,6 +39,63 @@ class DeathPlayerOwnershipTest {
             verify(oldest, never()).removeGrave(any());
             verify(event, never()).setDroppedExp(anyInt());
             assertEquals(List.of(h.stored), drops);
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = { true, false })
+    void preservesPluginDropsAndOnlyConsumesInventoryQuantities(boolean keep) throws Exception {
+        try (var h = new GraveActionsTest.Harness()) {
+            var listener = new PlayerDeathListener(h.plugin);
+            capture(h, listener, h.owner, h.ownerInventory, h.stored);
+            when(h.ownerInventory.getItem(4)).thenReturn(h.stored);
+            if (keep) {
+                var config = new org.bukkit.configuration.file.YamlConfiguration();
+                config.set("DeathCauses.CUSTOM", "KEEP");
+                when(h.config.getData()).thenReturn(config);
+            }
+            var event = mock(PlayerDeathEvent.class);
+            when(event.getEntity()).thenReturn(h.owner);
+            var split = mock(ItemStack.class);
+            var combined = mock(ItemStack.class);
+            var excess = mock(ItemStack.class);
+            var bonus = mock(ItemStack.class);
+            when(h.stored.getAmount()).thenReturn(5);
+            when(split.getAmount()).thenReturn(2);
+            when(combined.getAmount()).thenReturn(7);
+            when(split.isSimilar(h.stored)).thenReturn(true);
+            when(combined.isSimilar(h.stored)).thenReturn(true);
+            when(combined.clone()).thenReturn(excess);
+            when(bonus.getAmount()).thenReturn(1);
+            var drops = new ArrayList<>(List.of(bonus, split, combined));
+            when(event.getDrops()).thenReturn(drops);
+            listener.onPlayerDeath(event);
+            assertEquals(List.of(bonus, excess), drops);
+            verify(excess).setAmount(4);
+            verify(combined, never()).setAmount(anyInt());
+            verify(event).setDroppedExp(0);
+            verify(event, times(keep ? 1 : 0)).setKeepInventory(true);
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = { true, false })
+    void ambiguousReplacementLeavesDeathUntouched(boolean differentMaterial) throws Exception {
+        try (var h = new GraveActionsTest.Harness()) {
+            var listener = new PlayerDeathListener(h.plugin);
+            capture(h, listener, h.owner, h.ownerInventory, h.stored);
+            when(h.ownerInventory.getItem(4)).thenReturn(h.stored);
+            when(h.stored.getAmount()).thenReturn(1);
+            when(h.cloned.getAmount()).thenReturn(1);
+            if (differentMaterial) {
+                Material replacement = mock(Material.class);
+                when(h.cloned.getType()).thenReturn(replacement);
+            }
+            var event = mock(PlayerDeathEvent.class);
+            when(event.getEntity()).thenReturn(h.owner);
+            var drops = new ArrayList<>(List.of(h.cloned));
+            when(event.getDrops()).thenReturn(drops);
+            listener.onPlayerDeath(event);
+            assertEquals(List.of(h.cloned), drops);
+            verify(event, never()).setDroppedExp(anyInt());
         }
     }
 
@@ -524,6 +582,34 @@ class DeathPlayerOwnershipTest {
             verify(h.ownerInventory, never()).setItem(anyInt(), any());
             when(h.owner.isDead()).thenReturn(false); respawn(listener, h.owner); h.drain();
             verify(h.ownerInventory).setItem(4, h.cloned);
+        }
+    }
+    @Test void protectionVetoPreservesNativeDropsAndXpBeforeAnyCreation() throws Exception {
+        try (var h = new GraveActionsTest.Harness()) {
+            when(h.owner.hasPermission("GraveStonesPlus.AllowGrave")).thenReturn(true);
+            when(h.ownerInventory.getContents()).thenReturn(new ItemStack[] { h.stored });
+            when(h.world.getMinHeight()).thenReturn(-64);
+            when(h.world.getMaxHeight()).thenReturn(320);
+            Block block = mock(Block.class);
+            when(block.isEmpty()).thenReturn(true);
+            when(h.world.getBlockAt(any(Location.class))).thenReturn(block);
+            when(h.world.getBlockAt(anyInt(), anyInt(), anyInt())).thenReturn(block);
+            var event = mock(PlayerDeathEvent.class);
+            when(event.getEntity()).thenReturn(h.owner);
+            var drops = new ArrayList<>(List.of(h.stored));
+            when(event.getDrops()).thenReturn(drops);
+            doAnswer(call -> {
+                GravePlacementEvent placement = call.getArgument(0);
+                placement.getTarget().setX(777);
+                assertEquals(1, placement.getTarget().getBlockX());
+                placement.setCancelled(true);
+                return null;
+            }).when(h.events).callEvent(any(GravePlacementEvent.class));
+            new PlayerDeathListener(h.plugin).onPlayerDeath(event);
+            verify(h.events).callEvent(any(GravePlacementEvent.class));
+            verify(event, never()).setDroppedExp(anyInt());
+            assertEquals(List.of(h.stored), drops);
+            assertTrue(h.regionWork.isEmpty());
         }
     }
     @Test void expiredDuringCreationIsNotRepublishedOrAnnounced() throws Exception {

@@ -15,6 +15,13 @@ import com.bencodez.gravestonesplus.graves.*;
 import com.bencodez.gravestonesplus.listeners.PlayerDeathListener;
 
 class DeathRejectionTest {
+    private final org.mockito.MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class);
+    @org.junit.jupiter.api.BeforeEach void placementEvents() {
+        var events = mock(org.bukkit.plugin.PluginManager.class);
+        bukkit.when(Bukkit::getPluginManager).thenReturn(events);
+    }
+    @org.junit.jupiter.api.AfterEach void closeEvents() { bukkit.close(); }
+
     static class Fixture {
         final GraveStonesPlus plugin = mock(GraveStonesPlus.class, RETURNS_DEEP_STUBS);
         final Player player = mock(Player.class);
@@ -26,6 +33,9 @@ class DeathRejectionTest {
         final List<ItemStack> drops = new ArrayList<>();
         final PlayerDeathListener listener = new PlayerDeathListener(plugin);
         Fixture() {
+            when(plugin.getConfigFile().getData()).thenReturn(new org.bukkit.configuration.file.YamlConfiguration());
+            when(item.getAmount()).thenReturn(1);
+            when(item.isSimilar(item)).thenReturn(true);
             when(plugin.getGraveRestoration()).thenReturn(null);
             when(world.getUID()).thenReturn(UUID.randomUUID());
             var capture = mock(com.bencodez.gravestonesplus.storage.GraveStorageManager.FlatDeath.class);

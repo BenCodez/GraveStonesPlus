@@ -271,3 +271,83 @@ identity, expiry and region-owner checks. Solid replacements, successors and una
 worlds/chunks remain pending; ordinary blocks are not globally protected. This is
 recoverable reconciliation, not uninterrupted physical protection during the pre-read
 interval. Paid, reserved, removed or expired graves are not automatically recreated.
+
+### Recovery diagnostics
+
+Use `/gsp diagnose` for active and historical counts and the selected storage backend.
+With `GraveStonesPlus.Diagnose` (operators by default), `/gsp diagnose Alex` also checks
+the ten newest records. Marker checks skip unloaded chunks. The ledger status does
+not grant claim permission. Use `/gsp history Alex` with the existing
+`GraveStonesPlus.AllBrokenGraves.Player` permission to browse up to 45 retained
+records, newest first. This uses the existing broken-grave retention period.
+
+Optional `Format.Menu` strings in Config.yml control Location, Died, Removed,
+Teleport, Preview, Restore, Remove and Navigate. Keep trailing spaces in labels
+that precede a time or location.
+### PlaceholderAPI
+
+With PlaceholderAPI installed, online players get a snapshot every two seconds.
+`%gravestonesplus_count%` counts personal active graves across worlds.
+`%gravestonesplus_last_death%` is the newest active grave's Unix timestamp in seconds.
+`%gravestonesplus_nearest%`, `%gravestonesplus_distance%` and `%gravestonesplus_expiry%`
+show the closest personal grave in this world as XYZ, rounded blocks and seconds
+remaining. Unavailable values and unlimited expiry are blank.
+
+### Search grave records
+
+Operators with `GraveStonesPlus.Diagnose` can use
+`/gsp search <name|uuid|*> <active|history|blocked>` to list the ten newest matches.
+For example, `/gsp search * blocked` shows indexed graves with a cached ledger hold or
+incomplete identity. Search and diagnose do not query the paid archive. Older paid
+graves can leave the cache and still be ineligible for recovery. Records still waiting for storage restoration are outside this
+search. The command reads metadata only and never loads chunks or grants recovery.
+
+### Death drops from other plugins
+
+GRAVE and KEEP preserve bonus drops when the inventory stacks can be matched to
+the death drops, including split stacks and extra quantities. If unmatched items
+remain on both sides, another plugin may have replaced a drop. GraveStonesPlus
+leaves that death and its XP to the existing handlers, even for KEEP.
+
+### Placement protection API
+
+Protection integrations can cancel `GravePlacementEvent` when a proposed death
+marker falls inside a protected area. The event runs on the dying player's owner
+before grave admission, limit eviction, or consumption of drops and XP.
+`getTarget()` gives a defensive copy. Cancellation leaves native death handling
+intact. The event covers ordinary death placement only. Admin generation and
+restoration are separate paths. Use `GraveClaimEvent` for recovery policy.
+
+### Offline flatfile export for MySQL
+
+Stop the server, back up the entire plugin folder and database, and reconcile
+pending claims first. Keep the claim archive, access files and journals together
+with the original world data. Use Python 3 and PyYAML 6.0.3 on a copy.
+
+```sh
+python3 tools/graves_to_mysql.py Graves.yml
+python3 tools/graves_to_mysql.py Graves.yml --output graves.sql
+```
+
+The first command validates record structure. The second creates a new SQL file.
+The tool never connects to a database. It requires modern ItemsEncoded records,
+checks the stream header and copies the payload without decoding Bukkit objects.
+It cannot diagnose internal item corruption. Legacy item maps must first be
+resaved with a compatible plugin. Inspect the output and import only into a
+fresh, empty plugin-created InnoDB table named gravestones_graves on a staging
+database. The single insert must fit max_allowed_packet. Check counts, XP,
+equipment and a claim across restart on staging before switching storage.
+Keep the source server offline throughout a cutover to prevent duplicate claims.
+
+### Optional paid remote recovery
+
+On Paper or Spigot, set `RemoteRecoveryCost` to a positive whole number and
+grant `GraveStonesPlus.RemoteRecovery` explicitly. Install Vault and an economy
+provider. Zero (the default) and Folia disable this command. The owner can run
+`/gsp recoverpaid` for a quote, then `/gsp recoverpaid 25` to accept a price of
+25 for the newest grave at command time. Standard claims stay free. The remote permission is independent of the nearby claim command. Owner
+eligibility, events and item-drop probability still apply. Remote recovery
+always requires sufficient free slots. A declined charge gives no rewards.
+A provider exception or interrupted delivery may require manual reconciliation.
+Check the provider transaction history and claim ledger before any refund or
+retry. There is no automatic refund or replay after an uncertain debit.

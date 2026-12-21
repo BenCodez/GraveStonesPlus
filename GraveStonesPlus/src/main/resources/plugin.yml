@@ -4,10 +4,11 @@ main: com.bencodez.gravestonesplus.GraveStonesPlus
 description: Description
 author: BenCodez
 api-version: 1.13
-softdepend: [ProtocolLib, Vault, PvPManager, WorldGuard, WorldGuardExtraFlags, Slimefun, NBTAPI]
+softdepend: [ProtocolLib, Vault, PvPManager, WorldGuard, WorldGuardExtraFlags, Slimefun, NBTAPI, PlaceholderAPI]
 folia-supported: true
 commands:
   gravestonesplus:
+    aliases: [gsp]
     description: Main plugin command
 permissions:
   GraveStonesPlus.BreakOtherGraves:
@@ -26,4 +27,12 @@ permissions:
     default: true
   GraveStonesPlus.InspectItem:
     description: Inspect held item rule context
+    default: false
+
+  GraveStonesPlus.Diagnose:
+    description: Read grave storage, marker and ledger status
+    default: op
+
+  GraveStonesPlus.RemoteRecovery:
+    description: Explicitly pay to recover your newest grave remotely
     default: false

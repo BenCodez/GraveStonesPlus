@@ -8,6 +8,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.ItemSpawnEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.ItemStack;
@@ -61,27 +62,56 @@ public final class LiveProbe extends JavaPlugin implements Listener {
                             "unexpected cancellation result " + result + " " + error);
                     require(cancelled && checkRecord(player) == grave, "cancelled claim changed grave");
                     require(player.getInventory().isEmpty() && player.getTotalExperience() == 0, "cancelled payout");
-                    var first = grave.claimAsync(player);
-                    var duplicate = grave.claimAsync(player);
-                    first.thenCombine(duplicate, (one, two) -> one.name() + "/" + two.name())
-                            .whenComplete((outcome, failure) -> later(player, 2, () -> {
-                                require(failure == null && java.util.Set.of("COMPLETED/DENIED", "DENIED/COMPLETED",
-                                        "COMPLETED/HELD", "HELD/COMPLETED").contains(outcome),
-                                        "claim results " + outcome + " " + failure);
-                                checkPaid(player);
-                            }));
+                    checkFullInventory(player, grave);
                 }));
             } else checkPaid(player);
         });
     }
 
+    private void checkFullInventory(Player player, Grave grave) {
+        require(plugin.getConfigFile().isRequireInventorySpace(), "preflight setting missing");
+        for (int slot = 0; slot < 36; slot++) {
+            player.getInventory().setItem(slot, new ItemStack(Material.COBBLESTONE, 64));
+        }
+        grave.claimAsync(player).whenComplete((result, error) -> later(player, 2, () -> {
+            require(error == null && result == com.bencodez.gravestonesplus.graves.ClaimResult.DENIED,
+                    "full inventory result " + result + " " + error);
+            require(checkRecord(player) == grave && player.getTotalExperience() == 0, "partial payout");
+            ItemStack helmet = player.getInventory().getHelmet();
+            require((helmet == null || helmet.getType().isAir())
+                    && player.getInventory().getItemInOffHand().getType().isAir(), "premature equipment " + helmet + " " + player.getInventory().getItemInOffHand());
+            for (int slot = 0; slot < 36; slot++) {
+                require(new ItemStack(Material.COBBLESTONE, 64).equals(player.getInventory().getItem(slot)),
+                        "changed full slot " + slot);
+            }
+            player.getInventory().clear();
+            var first = grave.claimAsync(player);
+            var duplicate = grave.claimAsync(player);
+            first.thenCombine(duplicate, (one, two) -> one.name() + "/" + two.name())
+                    .whenComplete((outcome, failure) -> later(player, 2, () -> {
+                        require(failure == null && java.util.Set.of("COMPLETED/DENIED", "DENIED/COMPLETED",
+                                "COMPLETED/HELD", "HELD/COMPLETED").contains(outcome),
+                                "claim results " + outcome + " " + failure);
+                        checkPaid(player);
+                    }));
+        }));
+    }
+
     @EventHandler(priority = EventPriority.LOWEST) public void death(PlayerDeathEvent event) {
         if (!scenario.endsWith("-death")) getLogger().severe("PROBE_FAILED unexpected death");
         event.setDroppedExp(17);
+        event.getDrops().add(new ItemStack(Material.AMETHYST_SHARD, 2));
+    }
+
+    // Prevent the test-only bonus from being picked up after respawn.
+    @EventHandler public void bonus(ItemSpawnEvent event) {
+        if (scenario.endsWith("-death") && event.getEntity().getItemStack().getType() == Material.AMETHYST_SHARD)
+            event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.MONITOR) public void captured(PlayerDeathEvent event) {
-        if (event.getDroppedExp() != 0 || !event.getDrops().isEmpty()) getLogger().severe("PROBE_FAILED native drops");
+        if (event.getDroppedExp() != 0 || !event.getDrops().equals(java.util.List.of(new ItemStack(Material.AMETHYST_SHARD, 2))))
+            getLogger().severe("PROBE_FAILED native drops or bonus mismatch");
         getLogger().info("PROBE_ACTION respawn");
         // Folia may replace the player handle during respawn. Resolve the live handle
         // after the transition, then read the inventory only on that entity's owner.

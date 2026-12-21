@@ -20,6 +20,10 @@ import lombok.Getter;
  * Plugin configuration.
  */
 public class Config extends YMLFile {
+    @Getter @ConfigDataBoolean(path = "RequireInventorySpace")
+    private boolean requireInventorySpace = false;
+    @Getter @ConfigDataString(path = "Format.NeedSpace")
+    private String formatNeedSpace = "&cMake room for all grave items and try again.";
 
 	/**
 	 * Creates the config instance.

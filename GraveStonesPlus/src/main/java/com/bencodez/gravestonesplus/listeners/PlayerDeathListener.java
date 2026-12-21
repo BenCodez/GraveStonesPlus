@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.function.BiConsumer;
 
 import org.bukkit.Location;
+import com.bencodez.gravestonesplus.graves.DeathPolicy;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.enchantments.Enchantment;
@@ -25,6 +26,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 
 import com.bencodez.gravestonesplus.GraveStonesPlus;
 import com.bencodez.gravestonesplus.events.GraveRemoveReason;
+import com.bencodez.gravestonesplus.events.GravePlacementEvent;
 import com.bencodez.gravestonesplus.graves.Grave;
 import com.bencodez.gravestonesplus.graves.GraveCreationTask;
 import com.bencodez.gravestonesplus.nbt.NBTRule;
@@ -74,8 +76,6 @@ public class PlayerDeathListener implements Listener {
 	public void onPlayerDeath(PlayerDeathEvent event) {
         final UUID playerId = event.getEntity().getUniqueId();
         deathItems.computeIfPresent(playerId, (id, previous) -> new KeptItems(previous));
-        final com.bencodez.gravestonesplus.storage.GraveStorageManager storage = plugin.getStorageManager();
-        if (!plugin.isEnabled() || storage == null || !storage.hasInitializedBackend()) return;
 		final Location deathLocation = event.getEntity().getLocation();
 		if (plugin.getConfigFile().getDisabledWorlds().contains(deathLocation.getWorld().getName())) {
 			plugin.debug("Graves in " + deathLocation.getWorld().getName() + " are disabled");
@@ -104,7 +104,25 @@ public class PlayerDeathListener implements Listener {
 			}
 		}
 
-		if (isInventoryEmpty(event.getEntity().getInventory())) {
+		final org.bukkit.configuration.ConfigurationSection settings = plugin.getConfigFile().getData();
+        final org.bukkit.event.entity.EntityDamageEvent damage = event.getEntity().getLastDamageCause();
+        final String cause = damage == null || damage.getCause() == null ? "CUSTOM" : damage.getCause().name();
+        final String worldName = deathLocation.getWorld().getName();
+        switch (DeathPolicy.action(settings, worldName, cause)) {
+            case DROP -> { return; }
+            case KEEP -> {
+                List<ItemStack> extras = extraDrops(event);
+                if (extras == null) return;
+                event.setKeepInventory(true);
+                event.setKeepLevel(true);
+                event.getDrops().clear();
+                event.getDrops().addAll(extras);
+                event.setDroppedExp(0);
+                return;
+            }
+            case GRAVE -> { }
+        }
+        if (isInventoryEmpty(event.getEntity().getInventory())) {
 			if (!plugin.getConfigFile().isCreateGraveForEmptyInventories()) {
 				plugin.getLogger().info("Not creating grave, player has an empty inventory");
 				return;
@@ -118,6 +136,12 @@ public class PlayerDeathListener implements Listener {
             return;
         }
         final String playerName = entity.getName();
+        final int creationLimit = DeathPolicy.limit(settings, worldName, plugin.getConfigFile().getGraveLimit(), entity::hasPermission);
+        if (DeathPolicy.overLimit(settings, creationLimit, plugin.numberOfGraves(playerId))) {
+            entity.sendMessage(MessageAPI.colorize(settings.getString("Format.AboveGraveLimit",
+                    "&cYour existing graves exceed this world's limit. Your drops remain at the death location.")));
+            return;
+        }
 
 		Location emptyBlock = null;
 		if (deathLocation.getBlock().isEmpty() && deathLocation.getBlockY() > deathLocation.getWorld().getMinHeight()
@@ -132,7 +156,13 @@ public class PlayerDeathListener implements Listener {
 			return;
 		}
 
-		PlayerInventory inv = event.getEntity().getInventory();
+		GravePlacementEvent placement = new GravePlacementEvent(entity, emptyBlock);
+        org.bukkit.Bukkit.getPluginManager().callEvent(placement);
+        if (placement.isCancelled() || !plugin.isEnabled() || event.getKeepInventory()) return;
+
+        final com.bencodez.gravestonesplus.storage.GraveStorageManager storage = plugin.getStorageManager();
+        if (storage == null || !storage.hasInitializedBackend()) return;
+        PlayerInventory inv = event.getEntity().getInventory();
 
 		// Important improvement: Define the placeholder map here and use it inside
 		// processItem
@@ -143,7 +173,8 @@ public class PlayerDeathListener implements Listener {
 		playerPlaceholders.put("displayname", entity.getDisplayName());
 		// Add any other player-related placeholders you might need here
 
-		final String deathMessage = event.getDeathMessage();
+		final String translated = settings == null ? null : settings.getString("DeathReasons." + cause);
+        final String deathMessage = translated == null ? event.getDeathMessage() : translated.replace("%player%", playerName);
 		final int droppedExp = plugin.getConfigFile().isKeepAllExp()
 				? getTotalExperience(event.getEntity()) : event.getDroppedExp();
 
@@ -173,6 +204,9 @@ public class PlayerDeathListener implements Listener {
 		processItem.accept(-4, inv.getBoots()); // Boots
 		processItem.accept(-5, inv.getItemInOffHand()); // Offhand
 
+        List<ItemStack> extras = extraDrops(event);
+        if (extras == null) return;
+
         // Admission comes before limit removal, but a failed preflight must not
         // leave these same items eligible for both native drops and respawn.
         KeptItems[] admitted = { null };
@@ -197,6 +231,7 @@ public class PlayerDeathListener implements Listener {
             record = new GravesConfig(playerId, playerName, emptyBlockFinal, itemsWithSlot,
                     droppedExp, deathMessage, System.currentTimeMillis(), false, 0, null, null,
                     plugin.getConfigFile().getGraveDisplayTypeEnum().name());
+            record.setCreationLimit(creationLimit);
         } catch (RuntimeException rejected) {
             if (admitted[0] != null) rollbackKeptBatch(playerId, admitted[0]);
             throw rejected;
@@ -259,7 +294,7 @@ public class PlayerDeathListener implements Listener {
         boolean accepted = false;
         try {
             if (!handoff.prepareCapture()) return;
-            if (!handoff.hasSqlDeath() && handoff.priorGraves() >= plugin.getConfigFile().getGraveLimit()) {
+            if (!handoff.hasSqlDeath() && handoff.priorGraves() >= record.creationLimit(plugin.getConfigFile().getGraveLimit())) {
                 Grave oldest = handoff.replacement();
                 if (oldest != null) {
                     if (plugin.getConfigFile().isDropItemsOnGraveRemoval()) {
@@ -274,7 +309,9 @@ public class PlayerDeathListener implements Listener {
                 }
             }
             accepted = handoff.capture(() -> {
-                event.setDroppedExp(0); event.getDrops().clear();
+                event.setDroppedExp(0);
+                event.getDrops().clear();
+                event.getDrops().addAll(extras);
                 if (admitted[0] != null) admitted[0].newest().accepted = true;
             });
             if (accepted) handoff.commitLimit();
@@ -286,6 +323,40 @@ public class PlayerDeathListener implements Listener {
         }
 
 	}
+
+    /** Match inventory quantities once, without mutating event stacks before admission.
+     * Unmatched quantities on both sides may indicate a replacement. Leave that death
+     * to the existing handler instead of awarding both versions of the item. */
+    private static List<ItemStack> extraDrops(PlayerDeathEvent event) {
+        List<ItemStack> extras = new ArrayList<>();
+        if (event.getDrops().isEmpty()) return extras;
+        ItemStack[] contents = event.getEntity().getInventory().getContents();
+        int[] remaining = new int[contents.length];
+        for (int i = 0; i < contents.length; i++) {
+            if (contents[i] != null && !contents[i].getType().isAir()) remaining[i] = contents[i].getAmount();
+        }
+        for (ItemStack drop : event.getDrops()) {
+            if (drop == null) continue;
+            int amount = drop.getAmount();
+            for (int i = 0; i < contents.length && amount > 0; i++) {
+                if (remaining[i] <= 0 || !drop.isSimilar(contents[i])) continue;
+                int matched = Math.min(amount, remaining[i]);
+                remaining[i] -= matched;
+                amount -= matched;
+            }
+            if (amount <= 0) continue;
+            if (amount == drop.getAmount()) extras.add(drop);
+            else {
+                ItemStack excess = drop.clone();
+                excess.setAmount(amount);
+                extras.add(excess);
+            }
+        }
+        if (!extras.isEmpty()) {
+            for (int count : remaining) if (count > 0) return null;
+        }
+        return extras;
+    }
 
     private void rollbackKeptBatch(UUID playerId, KeptItems admitted) {
         // Remove only this death's batch from the current generation. Restoring

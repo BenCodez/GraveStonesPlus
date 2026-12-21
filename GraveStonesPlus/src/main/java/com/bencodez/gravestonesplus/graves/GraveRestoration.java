@@ -58,13 +58,13 @@ public final class GraveRestoration {
         // A successfully admitted asynchronous eviction may temporarily retain one extra
         // grave. Do not admit another replacement until that overflow has settled.
         if (plugin.getConfigFile().isDropItemsOnGraveRemoval()
-                && (prior > plugin.getConfigFile().getGraveLimit()
+                && (prior > record.creationLimit(plugin.getConfigFile().getGraveLimit())
                     || creationReplacements.keySet().stream().anyMatch(id -> {
                         GravesConfig pendingCreation = pending.get(id);
                         return pendingCreation != null && record.getUuid().equals(pendingCreation.getUuid());
                     })))
             throw new java.util.concurrent.RejectedExecutionException("Previous grave-limit eviction is pending");
-        Grave replacement = prior >= plugin.getConfigFile().getGraveLimit() ? plugin.getOldestGrave(record.getUuid()) : null;
+        Grave replacement = prior >= record.creationLimit(plugin.getConfigFile().getGraveLimit()) ? plugin.getOldestGrave(record.getUuid()) : null;
         if (replacement != null) creationReplacements.put(identity, GraveIdentity.of(replacement.getGravesConfig()));
         pending.put(identity, record); activeRecords.add(identity); creating.add(identity);
         return new CreationAdmission(prior, replacement);
@@ -144,6 +144,12 @@ public final class GraveRestoration {
         // Reloads or duplicate callbacks cannot change that intent. One entry per record.
         limitRequests.putIfAbsent(identity, drop);
         return true;
+    }
+    /** Acknowledged rollback retires only this object's original payout request.
+     * Keep the record indexed for ordinary marker restoration on the next pass. */
+    synchronized void cancelLimitRequest(String identity, Grave grave) {
+        if (!retired && admitted.get(identity) == grave && pending.get(identity) == grave.getGravesConfig())
+            limitRequests.remove(identity, Boolean.TRUE);
     }
     public synchronized boolean hasPendingLimitRemoval(Grave grave) {
         if (retired || grave == null) return false;

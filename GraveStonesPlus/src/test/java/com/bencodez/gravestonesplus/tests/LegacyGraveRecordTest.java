@@ -18,6 +18,33 @@ import com.bencodez.gravestonesplus.storage.GravesConfig;
 
 class LegacyGraveRecordTest {
     @Test
+    void damagedPayloadCannotBecomeAnEmptyClaim() throws Exception {
+        Map<String, Object> row = new HashMap<>();
+        row.put("UUID", UUID.randomUUID().toString());
+        row.put("PlayerName", "Owner");
+        row.put("World", UUID.randomUUID().toString());
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+            for (String key : java.util.List.of("ItemsEncoded", "Items")) {
+                row.put(key, "AQID");
+                var withheld = GravesConfig.deserialize(row);
+                assertThrows(IllegalStateException.class, withheld::getItems);
+                assertThrows(IllegalStateException.class, withheld::getExp);
+                assertEquals(row, withheld.serialize());
+                row.remove(key);
+            }
+        }
+        var decode = com.bencodez.gravestonesplus.storage.GravesMySQLTable.class
+                .getDeclaredMethod("decodeItemsSafe", String.class);
+        decode.setAccessible(true);
+        for (String missing : new String[] {null, ""}) {
+            assertInstanceOf(java.io.UncheckedIOException.class,
+                    assertThrows(java.lang.reflect.InvocationTargetException.class, () -> decode.invoke(null, missing)).getCause());
+        }
+        assertInstanceOf(java.io.UncheckedIOException.class,
+                assertThrows(java.lang.reflect.InvocationTargetException.class, () -> decode.invoke(null, "AQID")).getCause());
+    }
+
+    @Test
     void legacyMapRetainsSlotKeysContentsExperienceAndDisplayIdentity() {
         UUID worldId = UUID.randomUUID();
         UUID owner = UUID.randomUUID();

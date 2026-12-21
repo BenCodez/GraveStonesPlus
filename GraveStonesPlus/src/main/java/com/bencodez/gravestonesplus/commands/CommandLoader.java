@@ -68,6 +68,66 @@ public class CommandLoader {
 	}
 
 	public void loadCommands() {
+        TabCompleteHandler.getInstance().addTabCompleteOption("(RecoveryPrice)", "price");
+        for (String[] syntax : List.of(new String[]{"RecoverPaid"}, new String[]{"RecoverPaid", "(RecoveryPrice)"})) {
+            plugin.getCommands().add(new CommandHandler(plugin, syntax, "GraveStonesPlus.RemoteRecovery",
+                    "Quote or confirm remote recovery of your newest grave", false) {
+                @Override public void execute(CommandSender sender, String[] args) {
+                    if (!(sender instanceof Player player)) return;
+                    String confirmed = args.length == 2 ? args[1] : "";
+                    var dispatch = ownerDispatch(player, "GraveStonesPlus.RemoteRecovery");
+                    dispatch.accept(() -> {
+                        int cost = com.bencodez.gravestonesplus.pluginhandles.RecoveryFee.price(plugin);
+                        if (cost <= 0) { player.sendMessage("Paid recovery is disabled."); return; }
+                        Grave grave = plugin.getLatestGrave(player);
+                        if (grave == null) { player.sendMessage("No active grave."); return; }
+                        if (!Integer.toString(cost).equals(confirmed)) {
+                            player.sendMessage("Recover your newest grave for " + cost + " with /gsp recoverpaid " + cost);
+                            return;
+                        }
+                        grave.recoverPaid(player, cost).thenAccept(result -> dispatch.accept(() -> {
+                            if (result == com.bencodez.gravestonesplus.graves.ClaimResult.HELD)
+                                player.sendMessage("Recovery held. Ask an administrator to check the payment before retrying.");
+                            else if (result != com.bencodez.gravestonesplus.graves.ClaimResult.COMPLETED)
+                                player.sendMessage("Recovery declined. Check your balance, permissions and inventory space.");
+                        }));
+                    });
+                }
+            });
+        }
+        TabCompleteHandler.getInstance().addTabCompleteOption("(GraveOwner)", "*");
+        TabCompleteHandler.getInstance().addTabCompleteOption("(GraveState)", "active", "history", "blocked");
+        for (String[] syntax : List.of(new String[]{"Diagnose"}, new String[]{"Diagnose", "(GraveHelper)"},
+                new String[]{"Search", "(GraveOwner)", "(GraveState)"})) {
+            plugin.getCommands().add(new CommandHandler(plugin, syntax, "GraveStonesPlus.Diagnose",
+                    "Inspect storage and up to ten recent graves without loading chunks") {
+                @Override public void execute(CommandSender sender, String[] args) {
+                    String filter = args.length > 1 ? args[1] : null;
+                    String state = args.length > 2 ? args[2] : null;
+                    Runnable report = () -> {
+                        if (state == null) GraveDiagnostics.report(plugin, sender, filter);
+                        else GraveDiagnostics.search(plugin, sender, filter, state);
+                    };
+                    if (sender instanceof Player player) ownerDispatch(player, "GraveStonesPlus.Diagnose").accept(report);
+                    else plugin.getBukkitScheduler().runTask(plugin, () -> {
+                        if (plugin.isEnabled() && sender.hasPermission("GraveStonesPlus.Diagnose")) report.run();
+                    });
+                }
+            });
+        }
+        plugin.getCommands().add(new CommandHandler(plugin, new String[]{"History", "(GraveHelper)"},
+                "GraveStonesPlus.AllBrokenGraves.Player", "Browse recent grave history by player", false) {
+            @Override public void execute(CommandSender sender, String[] args) {
+                if (!(sender instanceof Player player)) return;
+                String owner = args[1];
+                ownerDispatch(player, "GraveStonesPlus.AllBrokenGraves.Player").accept(() -> {
+                    BInventory menu = new BInventory("Grave history");
+                    for (Grave grave : GraveDiagnostics.recent(List.of(), plugin.brokenGraveSnapshot(), owner, 45))
+                        menu.addButton(grave.getGUIItemBroken());
+                    menu.openInventory(player);
+                });
+            }
+        });
         // Registered placeholder names are also the bundled dispatcher's argument grammar.
         TabCompleteHandler.getInstance().addTabCompleteOption(new TabCompleteHandle("(GraveHelper)") {
             @Override public void reload() { updateReplacements(); }

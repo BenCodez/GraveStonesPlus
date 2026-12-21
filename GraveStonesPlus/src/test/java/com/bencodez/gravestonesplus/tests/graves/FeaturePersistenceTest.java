@@ -29,6 +29,18 @@ class FeaturePersistenceTest {
             values = Map.copyOf(next);
         }
     }
+    @Test void unloadedLimitPayoutsDoNotExhaustAdmissionForUnrelatedClaims() throws Exception {
+        try (FeatureIO io = new FeatureIO()) {
+            var ledger = new GraveClaimLedger(new DurableFeatureState(io, new Disk(), 8192));
+            assertTrue(await(ledger.loaded()));
+            for (int i = 0; i < 128; i++) assertTrue(await(ledger.queueLimit("queued-" + i, HELPER, "items")));
+            assertTrue(await(ledger.reserve(GRAVE, HELPER)));
+            assertFalse(await(ledger.reserve("queued-0", HELPER)));
+            assertEquals(GraveClaimLedger.Restoration.QUEUED_LIMIT, await(ledger.restoration("queued-0")));
+            assertTrue(await(ledger.reserveQueuedLimit("queued-0", HELPER)));
+            assertFalse(await(ledger.reserveQueuedLimit("queued-0", HELPER)));
+        }
+    }
     @Test void grantOnlyPublishesAfterWorkerAcknowledges() throws Exception {
         try (FeatureIO io = new FeatureIO()) {
             Disk disk = new Disk(); DurableFeatureState state = new DurableFeatureState(io, disk, 4096);

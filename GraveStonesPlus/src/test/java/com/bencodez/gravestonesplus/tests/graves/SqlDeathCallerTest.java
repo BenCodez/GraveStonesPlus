@@ -30,6 +30,7 @@ class SqlDeathCallerTest {
     }
     final class Fixture implements AutoCloseable {
         final ClaimHarness h = new ClaimHarness();
+        final java.util.concurrent.atomic.AtomicBoolean enabled = new java.util.concurrent.atomic.AtomicBoolean(true);
         final FeatureIO io = new FeatureIO(128, directory);
         final GraveStorageBackend backend = mock(GraveStorageBackend.class);
         final GraveStorageManager manager;
@@ -41,6 +42,7 @@ class SqlDeathCallerTest {
         final org.mockito.MockedStatic<InventorySerializer> encoding = mockStatic(InventorySerializer.class);
         Fixture() throws Exception {
             assertTrue(await(io.ready()));
+            when(h.plugin.isEnabled()).thenAnswer(call -> enabled.get());
             encoding.when(() -> InventorySerializer.encode(any())).thenReturn("synthetic-reward");
             when(h.plugin.getFeatureIO()).thenReturn(io);
             manager = new GraveStorageManager(h.plugin); field(manager,"backend",backend); field(manager,"type",DataStorageType.MYSQL);
@@ -78,9 +80,11 @@ class SqlDeathCallerTest {
         }
         void capture() { new PlayerDeathListener(h.plugin).onPlayerDeath(death); }
         void timer() { var work=timers.poll(); assertNotNull(work); work.run(); }
-        void retire() { when(h.plugin.isEnabled()).thenReturn(false); h.plugin.retireRecreationAttempts(); manager.close(); }
+        void retire() { enabled.set(false); h.plugin.retireRecreationAttempts(); manager.close(); }
         void unchanged() { assertEquals(List.of(h.stored),drops); verify(death,never()).setDroppedExp(anyInt()); assertFalse(h.grave.getGravesConfig().isDestroyed()); verify(marker,never()).setType(any()); verify(backend,never()).upsertGrave(any(),anyBoolean()); }
-        @Override public void close() throws Exception { retire(); io.close(); encoding.close(); h.close(); }
+        @Override public void close() throws Exception {
+            try (h; encoding; io) { retire(); }
+        }
     }
     @Test void realWorkerSaturationRejectsBeforeRewardsOrOldGraveEffects() throws Exception {
         try(var f=new Fixture()) {
@@ -111,7 +115,7 @@ class SqlDeathCallerTest {
             verify(f.backend,times(1)).upsertGrave(argThat(g -> g.getExp()==17 && g.getDisplayUUID()==null),eq(false));
             verify(f.marker,never()).setType(any()); assertTrue(f.io.isGenerationReleased());
             // A stale callback from the old generation cannot mutate a reenabled instance.
-            when(f.h.plugin.isEnabled()).thenReturn(true); f.timer(); verify(f.marker,never()).setType(any());
+            f.enabled.set(true); f.timer(); verify(f.marker,never()).setType(any());
         }
     }
 
@@ -126,7 +130,7 @@ class SqlDeathCallerTest {
     }
     @Test void reentrantUnloadDuringSchedulingRejectsBeforeCaptureAndOldLimitEffects() throws Exception {
         try(var f=new Fixture()) {
-            doAnswer(call->{when(f.h.plugin.isEnabled()).thenReturn(false);f.h.plugin.onUnLoad();
+            doAnswer(call->{f.enabled.set(false);f.h.plugin.onUnLoad();
                 return mock(com.bencodez.simpleapi.folialib.wrapper.task.WrappedTask.class);
             }).when(f.h.platform).runAtLocationTimer(any(Location.class),any(Runnable.class),eq(2L),eq(1L),eq(TimeUnit.SECONDS));
             f.capture();f.unchanged();assertTrue(f.io.isGenerationReleased());
@@ -172,7 +176,7 @@ class SqlDeathCallerTest {
             var claim=new java.util.concurrent.atomic.AtomicReference<org.bukkit.metadata.MetadataValue>();
             when(display.getMetadata("Grave")).thenAnswer(call->claim.get()==null?List.of():List.of(claim.get()));
             doAnswer(call->{claim.set(null);return null;}).when(display).removeMetadata(eq("Grave"),eq(f.h.plugin));
-            doAnswer(call->{claim.set(call.getArgument(1));if(mode==2){when(f.h.plugin.isEnabled()).thenReturn(false);f.h.plugin.onUnLoad();assertFalse(f.io.isGenerationReleased());}return null;})
+            doAnswer(call->{claim.set(call.getArgument(1));if(mode==2){f.enabled.set(false);f.h.plugin.onUnLoad();assertFalse(f.io.isGenerationReleased());}return null;})
                     .when(display).setMetadata(eq("Grave"),any());
             doAnswer(call->{Consumer<ItemDisplay> callback=call.getArgument(2);callback.accept(display);return display;})
                     .when(f.h.world).spawn(any(Location.class),eq(ItemDisplay.class),any(Consumer.class));
@@ -198,8 +202,9 @@ class SqlDeathCallerTest {
     @ParameterizedTest @ValueSource(booleans={false,true})
     void chestAndSkullSetterRetirementCannotUpdateOldNativeState(boolean skull) throws Exception {
         try(var f=new Fixture()) {
-            Runnable disable=()->{when(f.h.plugin.isEnabled()).thenReturn(false);f.h.plugin.onUnLoad();assertFalse(f.io.isGenerationReleased());};
+            Runnable disable=()->{f.enabled.set(false);f.h.plugin.onUnLoad();assertFalse(f.io.isGenerationReleased());};
             if(skull){when(f.h.config.getGraveDisplayTypeEnum()).thenReturn(GraveDisplayType.PLAYER_HEAD);var state=mock(org.bukkit.block.Skull.class);
+                f.h.bukkit.when(() -> org.bukkit.Bukkit.getOfflinePlayer(any(java.util.UUID.class))).thenReturn(f.h.owner);
                 when(f.marker.getState()).thenReturn(state);doAnswer(call->{disable.run();return true;}).when(state).setOwningPlayer(any());
                 f.capture();f.timer();verify(state,never()).update();
             }else{var state=mock(org.bukkit.block.Chest.class);when(f.marker.getState()).thenReturn(state);
@@ -212,7 +217,7 @@ class SqlDeathCallerTest {
     void oldLimitNativeFrameSurvivesReentrantUnloadBeforeOrAfterMutation(boolean afterMutation) throws Exception {
         try(var f=new Fixture()) {
             when(f.h.config.getGraveLimit()).thenReturn(1);when(f.h.plugin.numberOfGraves(any())).thenReturn(1);when(f.h.plugin.getOldestGrave(any())).thenReturn(f.h.grave);
-            Runnable disable=()->{when(f.h.plugin.isEnabled()).thenReturn(false);f.h.plugin.onUnLoad();assertFalse(f.io.isGenerationReleased());};
+            Runnable disable=()->{f.enabled.set(false);f.h.plugin.onUnLoad();assertFalse(f.io.isGenerationReleased());};
             if(afterMutation){var navigation=spy(new GraveNavigation(f.h.plugin));when(f.h.plugin.getGraveNavigation()).thenReturn(navigation);doAnswer(call->{disable.run();return null;}).when(navigation).invalidate(anyString());}
             else doAnswer(call->{if(call.getArgument(0) instanceof com.bencodez.gravestonesplus.events.GraveRemoveEvent)disable.run();return null;}).when(f.h.events).callEvent(any());
             f.capture();assertTrue(f.drops.isEmpty());var remove=f.h.regionWork.poll();assertNotNull(remove);remove.run();
@@ -279,7 +284,7 @@ class SqlDeathCallerTest {
     @ParameterizedTest @ValueSource(booleans={false,true})
     void publicationAndMetadataRetirementNeverContinueIntoNewGeneration(boolean metadata) throws Exception {
         try(var f=new Fixture()) {
-            Runnable disable=()->{when(f.h.plugin.isEnabled()).thenReturn(false);f.h.plugin.onUnLoad();assertFalse(f.io.isGenerationReleased());};
+            Runnable disable=()->{f.enabled.set(false);f.h.plugin.onUnLoad();assertFalse(f.io.isGenerationReleased());};
             if(metadata)doAnswer(call->{disable.run();return null;}).when(f.marker).removeMetadata(eq("Grave"),eq(f.h.plugin));
             else doAnswer(call->{call.callRealMethod();disable.run();return null;}).when(f.h.plugin).publishSqlCreatedGrave(any());
             f.capture();f.timer();await(f.io.barrier());
@@ -329,7 +334,7 @@ class SqlDeathCallerTest {
             UUID actual=UUID.randomUUID(); var display=mock(ItemDisplay.class); when(display.getUniqueId()).thenReturn(actual);
             when(display.getPersistentDataContainer()).thenReturn(mock(org.bukkit.persistence.PersistentDataContainer.class));
             Runnable disable = () -> {
-                when(f.h.plugin.isEnabled()).thenReturn(false); f.h.plugin.onUnLoad();
+                f.enabled.set(false); f.h.plugin.onUnLoad();
                 assertFalse(f.io.isGenerationReleased(),"Actual native frame still owns generation");
                 try(var contender=new FeatureIO(2,directory)){assertFalse(await(contender.ready()));}
                 catch(Exception failure){throw new AssertionError(failure);}

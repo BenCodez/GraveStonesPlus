@@ -4,7 +4,7 @@ main: com.bencodez.gravestonesplus.GraveStonesPlus
 description: Description
 author: BenCodez
 api-version: 1.13
-softdepend: [ProtocolLib, Vault, PvPManager, WorldGuard, WorldGuardExtraFlags, Slimefun, NBTAPI]
+softdepend: [ProtocolLib, Vault, PvPManager, WorldGuard, WorldGuardExtraFlags, Slimefun, NBTAPI, PlaceholderAPI]
 folia-supported: true
 commands:
   gravestonesplus:

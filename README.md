@@ -271,3 +271,12 @@ identity, expiry and region-owner checks. Solid replacements, successors and una
 worlds/chunks remain pending; ordinary blocks are not globally protected. This is
 recoverable reconciliation, not uninterrupted physical protection during the pre-read
 interval. Paid, reserved, removed or expired graves are not automatically recreated.
+
+### PlaceholderAPI
+
+With PlaceholderAPI installed, online players get a snapshot every two seconds.
+`%gravestonesplus_count%` counts personal active graves across worlds.
+`%gravestonesplus_last_death%` is the newest active grave's Unix timestamp in seconds.
+`%gravestonesplus_nearest%`, `%gravestonesplus_distance%` and `%gravestonesplus_expiry%`
+show the closest personal grave in this world as XYZ, rounded blocks and seconds
+remaining. Unavailable values and unlimited expiry are blank.

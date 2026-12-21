@@ -418,7 +418,14 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 			}
 		});
 
-		plugin.getLogger().info("Enabled GraveStonesPlus!");
+		if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+            try {
+                placeholderCleanup = com.bencodez.gravestonesplus.pluginhandles.GraveExpansion.install(this);
+            } catch (RuntimeException | LinkageError unavailable) {
+                getLogger().warning("PlaceholderAPI integration unavailable. Grave handling remains enabled.");
+            }
+        }
+        plugin.getLogger().info("Enabled GraveStonesPlus!");
 	}
 
 	@Getter
@@ -436,8 +443,15 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 		updateAdvancedCoreHook();
 	}
 
-	@Override
-	public void onUnLoad() {
+    private Runnable placeholderCleanup;
+
+    @Override
+    public void onUnLoad() {
+        if (placeholderCleanup != null) {
+            try { placeholderCleanup.run(); }
+            catch (RuntimeException | LinkageError failure) { getLogger().warning("Placeholder cleanup failed"); }
+            placeholderCleanup = null;
+        }
         synchronized (this) {
             reloadRetired = true;
             CompletableFuture<Void> reload = pendingReload;

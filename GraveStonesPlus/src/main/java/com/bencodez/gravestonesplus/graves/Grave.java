@@ -1712,9 +1712,20 @@ public class Grave {
                     GraveRemoveEvent event = new GraveRemoveEvent(this, GraveRemoveReason.LIMIT_REACHED);
                     Bukkit.getPluginManager().callEvent(event);
                     if (event.isCancelled()) {
-                        limitPayoutPending = false;
+                        var restoration = plugin.getGraveRestoration();
                         var cancelled = delivery.cancelBeforeDelivery();
-                        if (cancelled != null) { closePaid.run(); cancelled.whenComplete((value, error) -> releaseClaim()); }
+                        if (cancelled != null) {
+                            closePaid.run();
+                            cancelled.whenComplete((value, error) -> {
+                                try {
+                                    if (error == null && Boolean.TRUE.equals(value)) {
+                                        if (restoration != null) restoration.cancelLimitRequest(identity, this);
+                                        limitPayoutPending = false;
+                                        limitRecipient.clear();
+                                    }
+                                } finally { releaseClaim(); }
+                            });
+                        }
                         return;
                     }
                     // Listeners may run until the deadline or change the time limit.

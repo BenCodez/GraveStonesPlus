@@ -144,6 +144,12 @@ public final class GraveRestoration {
         limitRequests.putIfAbsent(identity, drop);
         return true;
     }
+    /** Acknowledged rollback retires only this object's original payout request.
+     * Keep the record indexed for ordinary marker restoration on the next pass. */
+    synchronized void cancelLimitRequest(String identity, Grave grave) {
+        if (!retired && admitted.get(identity) == grave && pending.get(identity) == grave.getGravesConfig())
+            limitRequests.remove(identity, Boolean.TRUE);
+    }
     public synchronized boolean hasPendingLimitRemoval(Grave grave) {
         if (retired || grave == null) return false;
         String identity = GraveIdentity.of(grave.getGravesConfig());

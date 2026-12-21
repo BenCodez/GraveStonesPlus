@@ -803,6 +803,29 @@ class GraveActionsTest {
             verify(h.plugin, never()).removeGrave(any()); assertFalse(h.grave.getGravesConfig().isDestroyed());
         }
     }
+    @Test void oneCancellationRetiresLimitRequestAcrossLaterRestorationTicks() throws Exception {
+        try (Harness h = new Harness()) {
+            var restoration = limitRestoration(h);
+            groundWorld(h);
+            when(h.config.isDisableArmorStands()).thenReturn(true);
+            var attempts = new java.util.concurrent.atomic.AtomicInteger();
+            doAnswer(call -> {
+                if (call.getArgument(0) instanceof GraveRemoveEvent event
+                        && event.getReason() == GraveRemoveReason.LIMIT_REACHED
+                        && attempts.incrementAndGet() == 1) event.setCancelled(true);
+                return null;
+            }).when(h.events).callEvent(any());
+            h.grave.dropAndRemoveForLimit(h.owner);
+            drainGround(h);
+            assertFalse(restoration.hasPendingLimitRemoval(h.grave));
+            assertFalse(h.grave.isLimitPayoutPending());
+            for (int i = 0; i < 3; i++) { restoration.retry(); drainGround(h); }
+            assertEquals(1, attempts.get());
+            assertFalse(h.ledger.isBlocked(h.identity()));
+            assertFalse(h.grave.getGravesConfig().isDestroyed());
+            verify(h.world, never()).dropItem(any(), any());
+        }
+    }
     @Test void cancelledGroundPayoutUnlocksButUnloadedPayoutRetainsDurableRetryWithoutLoadingChunks() throws Exception {
         for (int mode : List.of(0, 1, 2)) try (Harness h = new Harness()) {
             limitRestoration(h);

@@ -418,7 +418,14 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 			}
 		});
 
-		plugin.getLogger().info("Enabled GraveStonesPlus!");
+		if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+            try {
+                placeholderCleanup = com.bencodez.gravestonesplus.pluginhandles.GraveExpansion.install(this);
+            } catch (RuntimeException | LinkageError unavailable) {
+                getLogger().warning("PlaceholderAPI integration unavailable. Grave handling remains enabled.");
+            }
+        }
+        plugin.getLogger().info("Enabled GraveStonesPlus!");
 	}
 
 	@Getter
@@ -432,12 +439,20 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 		plugin = this;
 		configFile = new Config(this);
 		configFile.reloadData();
+        reportSettings(configFile);
 		nbtConfigManager = new NBTConfigManager(this);
 		updateAdvancedCoreHook();
 	}
 
-	@Override
-	public void onUnLoad() {
+    private Runnable placeholderCleanup;
+
+    @Override
+    public void onUnLoad() {
+        if (placeholderCleanup != null) {
+            try { placeholderCleanup.run(); }
+            catch (RuntimeException | LinkageError failure) { getLogger().warning("Placeholder cleanup failed"); }
+            placeholderCleanup = null;
+        }
         synchronized (this) {
             reloadRetired = true;
             CompletableFuture<Void> reload = pendingReload;
@@ -477,6 +492,11 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 	@Override
     public void reload() {
         reloadAsync();
+    }
+
+    private void reportSettings(Config config) {
+        java.util.List<String> issues = com.bencodez.gravestonesplus.graves.DeathPolicy.validate(config.getData());
+        if (!issues.isEmpty()) getLogger().warning("Check these configuration keys: " + issues.stream().limit(20).toList());
     }
 
     /**
@@ -520,6 +540,7 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
                         boolean published = false;
                         try {
                             Config preparedConfig = Config.prepare(this, parseReloadFile(loaded.config()));
+                            reportSettings(preparedConfig);
                             GraveLocations preparedGraves = GraveLocations.prepare(this, parseReloadFile(loaded.graves()));
                             NBTConfigManager preparedNbt = NBTConfigManager.prepare(this,
                                     parseReloadFile(loaded.nbt()), preparedConfig.getKeepItemsWithLore());

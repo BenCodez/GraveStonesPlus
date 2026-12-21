@@ -71,23 +71,20 @@ public class GraveLocations extends YMLFile {
 		setBrokenGrave(gravesConfig);
 	}
 
-	@SuppressWarnings("unchecked")
-	public List<GravesConfig> loadGraves() {
-		if (getData() != null) {
-			return (List<GravesConfig>) getData().getList("graves");
-		} else {
-			GraveStonesPlus.getPlugin().debug("Graves.yml: Data == null");
-			return new ArrayList<GravesConfig>();
-		}
-	}
+    private List<GravesConfig> records(String key) {
+        if (getData() == null) throw new IllegalStateException("Graves.yml unavailable");
+        if (!getData().contains(key)) return new ArrayList<>();
+        List<?> rows = getData().getList(key);
+        if (rows == null) throw new IllegalStateException("Invalid grave section " + key);
+        List<GravesConfig> result = new ArrayList<>(rows.size());
+        for (Object row : rows) {
+            if (!(row instanceof GravesConfig record))
+                throw new IllegalStateException("Unreadable grave in " + key);
+            result.add(record);
+        }
+        return result;
+    }
 
-	@SuppressWarnings("unchecked")
-	public List<GravesConfig> loadBrokenGraves() {
-		if (getData() != null) {
-			return (List<GravesConfig>) getData().getList("brokengraves");
-		} else {
-			GraveStonesPlus.getPlugin().debug("Graves.yml: Data == null");
-			return new ArrayList<GravesConfig>();
-		}
-	}
+    public List<GravesConfig> loadGraves() { return records("graves"); }
+    public List<GravesConfig> loadBrokenGraves() { return records("brokengraves"); }
 }

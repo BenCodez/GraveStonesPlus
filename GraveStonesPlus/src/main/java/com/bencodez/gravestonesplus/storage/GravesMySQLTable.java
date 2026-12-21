@@ -584,9 +584,10 @@ public class GravesMySQLTable extends AbstractSqlTable {
 
 	private static HashMap<Integer, ItemStack> decodeItemsSafe(String encoded) {
 		try {
+			if (encoded == null || encoded.isBlank()) throw new IOException("Missing SQL inventory");
 			return InventorySerializer.decode(encoded);
 		} catch (IOException e) {
-			return new HashMap<Integer, ItemStack>();
+			throw new java.io.UncheckedIOException("Unreadable SQL grave inventory", e);
 		}
 	}
 }

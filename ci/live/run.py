@@ -20,8 +20,14 @@ def fixture(directory):
     shutil.copy("GraveStonesPlus/target/GraveStonesPlus.jar", plugins)
     shutil.copy(ROOT / "LiveProbe.jar", plugins)
     config = Path("GraveStonesPlus/src/main/resources/Config.yml").read_text()
-    config = config.replace("GraveDisplayType: PLAYER_HEAD", "GraveDisplayType: CHEST")
+    marker = {"head": "PLAYER_HEAD", "display": "DISPLAY_ENTITY"}.get(directory.name, "CHEST")
+    if marker != "CHEST":
+        shutil.copy("GraveStonesPlus/target/PlaceholderAPI.jar", plugins)
+    config = config.replace("GraveDisplayType: PLAYER_HEAD", "GraveDisplayType: " + marker)
     config = config.replace("RequireInventorySpace: false", "RequireInventorySpace: true")
+    if directory.name == "paid":
+        shutil.copy("GraveStonesPlus/target/ProbeEconomy.jar", plugins)
+        config = config.replace("RemoteRecoveryCost: 0", "RemoteRecoveryCost: 14")
     if directory.name == "mysql":
         config = config.replace("DataStorage: FLATFILE", "DataStorage: MYSQL")
         config = config.replace('Password: ""', 'Password: "root"')
@@ -121,6 +127,24 @@ def boot(directory, scenario):
         log = (ROOT / (scenario + ".log")).read_text()
         # Inspect shutdown output too, including warnings missed by severity-only checks.
         log = re.sub(r"\x1b\[[0-9;]*m|§.", "", log)
+        if (ROOT / "platform").read_text().strip() in ("paper", "spigot"):
+            if scenario.endswith("-death"):
+                required = {"items-and-fee", "policies-and-placement", "protection"}
+                if scenario == "paid-death":
+                    required.add("paid-retry")
+                    if re.findall(r"TEST_DEBIT ([0-9]+)", log) != ["1", "2"]:
+                        raise RuntimeError("Expected one declined charge followed by one successful charge")
+                elif scenario in ("head-death", "display-death"):
+                    required.update({"placeholders", "historical-recreation", "expiry"})
+                else:
+                    required.update({"reminder", "denied-grant", "track-grant", "navigation-and-menu", "reload"})
+            elif scenario.endswith("-claim"):
+                required = {"reminder", "revoke", "recover-grant", "preview"}
+            else:
+                required = {"paid-archive", "replay-denied"}
+            seen = set(re.findall(r"\[LiveProbe\] FEATURE_OK " + re.escape(scenario) + r" ([a-z-]+)", log))
+            if required - seen:
+                raise RuntimeError(f"{scenario} missing feature checks {sorted(required - seen)}")
         error = re.search(r"[ /](?:ERROR|SEVERE)\]:\s*\[GraveStonesPlus\].*", log)
         if error:
             raise RuntimeError(error.group())
@@ -153,10 +177,18 @@ if __name__ == "__main__":
         for phase in ("claim", "verify"):
             boot(work, case + "-" + phase)
         sys.exit(0)
+    if case == "markers":
+        for kind in ("head", "display"):
+            fixture(ROOT / kind)
+            boot(ROOT / kind, kind + "-death")
+        sys.exit(0)
     fixture(work)
+    if case == "paid":
+        boot(work, "paid-death")
+        sys.exit(0)
     for phase in ("death", "claim", "verify"):
         boot(work, case + "-" + phase)
-        if case == "flatfile" and phase == "death" and (ROOT / "platform").read_text().strip() == "paper":
+        if case == "flatfile" and phase == "death" and (ROOT / "platform").read_text().strip() in ("paper", "spigot"):
             shutil.copytree(work, ROOT / "mysql-migrated")
             source, = (work / "plugins" / "GraveStonesPlus").rglob("Graves.yml")
             shutil.copy(source, ROOT / "before-claim.yml")

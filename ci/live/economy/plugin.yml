@@ -1,0 +1,5 @@
+name: Vault
+main: live.test.ProbeEconomy
+version: '1'
+api-version: '1.21'
+description: Disposable CI service double. Never ship with the plugin.

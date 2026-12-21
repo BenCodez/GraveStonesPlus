@@ -189,7 +189,16 @@ class SqlDeathCallerTest {
             finally {release.countDown();}
             await(f.io.barrier());
             if(mode!=1){for(int n=0;n<100&&f.h.entityWork.isEmpty();n++)Thread.sleep(5);var adopt=f.h.entityWork.poll();assertNotNull(adopt);adopt.run();}
-            if(mode==0){var publish=f.h.regionWork.poll();assertNotNull(publish);publish.run();assertEquals(2,f.h.active.size());assertNotNull(claim.get());}
+            if (mode == 0) {
+                // The SQL barrier can finish before the entity completion enqueues publication.
+                long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (f.h.regionWork.isEmpty() && System.nanoTime() < until) Thread.sleep(5);
+                var publish = f.h.regionWork.poll();
+                assertNotNull(publish, "missing region publication after display adoption");
+                publish.run();
+                assertEquals(2, f.h.active.size());
+                assertNotNull(claim.get());
+            }
             if(mode==1){assertEquals(1,f.h.active.size());verify(display,never()).setMetadata(anyString(),any());}
             if(mode==3){f.retire();f.io.close();assertFalse(f.io.isGenerationReleased());var revoke=f.h.entityWork.poll();assertNotNull(revoke);revoke.run();}
             if(mode==2||mode==3){for(int n=0;n<100&&!f.io.isGenerationReleased();n++)Thread.sleep(5);assertTrue(f.io.isGenerationReleased());assertNull(claim.get());assertEquals(1,f.h.active.size());}

@@ -91,6 +91,18 @@ jobs:
           sudo systemctl start mysql
           mysql -uroot -proot -e 'CREATE DATABASE gravestones'
           python3 ci/live/run.py mysql
+      - name: Convert a stopped flatfile snapshot into an isolated MySQL table
+        if: matrix.server == 'paper' && success()
+        run: |
+          python3 -m venv "$RUNNER_TEMP/converter"
+          source "$RUNNER_TEMP/converter/bin/activate"
+          python -m pip install PyYAML==6.0.3
+          python -m unittest discover -s tools
+          python tools/graves_to_mysql.py "$RUNNER_TEMP/graves-live/before-claim.yml" --output "$RUNNER_TEMP/graves.sql"
+          mysql -uroot -proot -e 'CREATE DATABASE migration CHARACTER SET utf8mb4; CREATE TABLE migration.gravestones_graves LIKE gravestones.gravestones_graves'
+          mysql -uroot -proot migration < "$RUNNER_TEMP/graves.sql"
+          test "$(mysql -uroot -proot -N migration -e 'SELECT COUNT(*) FROM gravestones_graves WHERE broken=0 AND exp=17 AND LENGTH(items_encoded)>8')" = 1
+          python ci/live/run.py mysql-migrated
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

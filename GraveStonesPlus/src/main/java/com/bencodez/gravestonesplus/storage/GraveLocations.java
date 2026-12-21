@@ -44,15 +44,18 @@ public class GraveLocations extends YMLFile {
 	}
 
 	public void setGrave(List<GravesConfig> grave) {
-		setValue("graves", grave);
+		records("graves");
+        setValue("graves", grave);
 	}
 
 	public void setBrokenGrave(List<GravesConfig> grave) {
-		setValue("brokengraves", grave);
+		records("brokengraves");
+        setValue("brokengraves", grave);
 	}
 
 	/** Update both sections in memory, then perform the single checked atomic publication. */
 	public void saveSnapshot(List<GravesConfig> active, List<GravesConfig> broken) {
+        records("graves"); records("brokengraves");
 		getData().set("brokengraves", broken != null ? broken : new ArrayList<GravesConfig>());
 		getData().set("graves", active != null ? active : new ArrayList<GravesConfig>());
         try {
@@ -78,7 +81,7 @@ public class GraveLocations extends YMLFile {
         if (rows == null) throw new IllegalStateException("Invalid grave section " + key);
         List<GravesConfig> result = new ArrayList<>(rows.size());
         for (Object row : rows) {
-            if (!(row instanceof GravesConfig record))
+            if (!(row instanceof GravesConfig record) || record.hasUnreadableItems())
                 throw new IllegalStateException("Unreadable grave in " + key);
             result.add(record);
         }

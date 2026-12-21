@@ -22,8 +22,14 @@ public final class DeathPolicy {
     }
 
     private static ConfigurationSection worldSection(ConfigurationSection data, String world) {
-        if (world == null || world.isEmpty() || world.contains(".")) return null;
-        return data.getConfigurationSection("WorldRules." + world);
+        if (world == null || world.isEmpty()) return null;
+        ConfigurationSection rules = data.getConfigurationSection("WorldRules");
+        if (rules == null) return null;
+        Object literal = rules.getValues(false).get(world);
+        if (literal instanceof ConfigurationSection section) return section;
+        // Bukkit can expand dotted YAML keys into nested sections on load.
+        if (world.startsWith(".") || world.endsWith(".") || world.contains("..")) return null;
+        return rules.getConfigurationSection(world);
     }
 
     public static int limit(ConfigurationSection data, String world, int fallback, Predicate<String> permitted) {
@@ -63,9 +69,14 @@ public final class DeathPolicy {
             issues.add("PercentageDrops");
         validateRules(data, "", issues);
         ConfigurationSection worlds = data.getConfigurationSection("WorldRules");
-        if (worlds != null) for (String name : worlds.getKeys(false)) {
-            if (worlds.isConfigurationSection(name)) validateRules(worlds.getConfigurationSection(name), "WorldRules." + name + ".", issues);
-            else issues.add("WorldRules." + name);
+        if (worlds != null) {
+            worlds.getValues(false).forEach((key, value) -> {
+                if (!(value instanceof ConfigurationSection)) issues.add("WorldRules." + key);
+            });
+            worlds.getValues(true).forEach((key, value) -> {
+                if (value instanceof ConfigurationSection section)
+                    validateRules(section, "WorldRules." + key + ".", issues);
+            });
         }
         ConfigurationSection tiers = data.getConfigurationSection("LimitPermissions");
         if (tiers != null) for (String tier : tiers.getKeys(false))

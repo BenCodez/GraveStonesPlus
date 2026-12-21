@@ -263,7 +263,9 @@ public class GraveStorageManager {
                         while (audience < raw.size() && budget > 0) {
                             var rows = raw.get(audience);
                             if (cursor == rows.size()) { audience++; cursor = 0; continue; }
-                            (audience == 0 ? active : broken).add(rows.get(cursor++).get()); budget--;
+                            GravesConfig decoded = rows.get(cursor++).get();
+                            if (decoded != null) (audience == 0 ? active : broken).add(decoded);
+                            budget--;
                         }
                         if (audience == raw.size() || audience == 1 && cursor == raw.get(1).size())
                             result.complete(new RestorationRecords(List.copyOf(active), List.copyOf(broken)));

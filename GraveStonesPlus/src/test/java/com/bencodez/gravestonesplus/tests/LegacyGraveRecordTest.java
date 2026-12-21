@@ -26,7 +26,10 @@ class LegacyGraveRecordTest {
         try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
             for (String key : java.util.List.of("ItemsEncoded", "Items")) {
                 row.put(key, "AQID");
-                assertThrows(java.io.UncheckedIOException.class, () -> GravesConfig.deserialize(row));
+                var withheld = GravesConfig.deserialize(row);
+                assertThrows(IllegalStateException.class, withheld::getItems);
+                assertThrows(IllegalStateException.class, withheld::getExp);
+                assertEquals(row, withheld.serialize());
                 row.remove(key);
             }
         }

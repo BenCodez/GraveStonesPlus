@@ -1,4 +1,4 @@
-package live.test;
+package com.bencodez.gravestonesplus.tests.live.economy;
 
 import net.milkbowl.vault.economy.Economy;
 import org.bukkit.OfflinePlayer;

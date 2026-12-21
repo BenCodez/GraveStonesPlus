@@ -15,5 +15,7 @@ fi
 javac --release 21 -proc:none -classpath "$api:$plugin" -d "$out/classes" ci/live/src/test/java/com/bencodez/gravestonesplus/tests/live/*.java
 jar cf "$out/LiveProbe.jar" -C "$out/classes" . -C ci/live plugin.yml
 mkdir -p "$out/economy"
-javac --release 21 -proc:none -classpath "$api" -d "$out/economy" ci/live/economy/*.java
+javac --release 21 -proc:none -classpath "$api" -d "$out/economy" \
+    ci/live/economy/src/test/java/net/milkbowl/vault/economy/Economy.java \
+    ci/live/economy/src/test/java/com/bencodez/gravestonesplus/tests/live/economy/ProbeEconomy.java
 jar cf "$out/ProbeEconomy.jar" -C "$out/economy" . -C ci/live/economy plugin.yml

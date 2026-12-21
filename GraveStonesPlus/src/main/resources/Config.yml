@@ -125,6 +125,9 @@ Breaking:
 # Maximum distance in blocks used by /gravestonesplus claimgrave
 GraveClaimDistance: 10
 
+# Refuse the whole claim before paying XP if stacks may overflow.
+RequireInventorySpace: false
+
 # Give a compass on respawn pointing to the last grave
 GiveCompassOnRespawn: false
 
@@ -185,6 +188,7 @@ KeepItemsWithLore: ''
 # =========================================================
 
 Format:
+  NeedSpace: "&cMake room for all grave items and try again."
   Death: '&aYour grave is at %x%, %y%, %z%'
   GraveBroke: '&aYou broke your grave!'
   GraveBrokeOther: '&aYou broke %player%''s grave!'

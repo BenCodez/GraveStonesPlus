@@ -27,8 +27,7 @@ public class GraveDisplayEntityHandle {
 		Location newLoc = new Location(loc.getWorld(), loc.getBlockX() + .5, loc.getBlockY() + .5,
 				loc.getBlockZ() + .5);
 		ItemDisplay display = grave.getGravesConfig().getLocation().getWorld().spawn(newLoc, ItemDisplay.class);
-		display.setItemStack(new ItemBuilder(Material.PLAYER_HEAD)
-				.setSkullOwner(Bukkit.getOfflinePlayer(grave.getGravesConfig().getUuid())).toItemStack());
+		display.setItemStack(GraveProfiles.display(grave.getGravesConfig().getUuid()));
 		display.setVisibleByDefault(true);
 		MiscUtils.getInstance().setEntityMeta(display, "Grave", grave);
 		return display;
@@ -43,8 +42,7 @@ public class GraveDisplayEntityHandle {
         ItemDisplay display = loc.getWorld().spawn(displayLocation, ItemDisplay.class);
         // Transfer the handle before any configurable native initialization can throw.
         spawned.accept(display);
-        display.setItemStack(new ItemBuilder(Material.PLAYER_HEAD)
-                .setSkullOwner(Bukkit.getOfflinePlayer(grave.getGravesConfig().getUuid())).toItemStack());
+        display.setItemStack(GraveProfiles.display(grave.getGravesConfig().getUuid()));
         display.setVisibleByDefault(true);
         return display;
     }

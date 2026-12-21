@@ -232,11 +232,12 @@ public class GravesConfig implements ConfigurationSerializable {
 		Object encodedObj = deserialize.get("ItemsEncoded");
 		if (encodedObj != null) {
 			String encoded = encodedObj.toString();
+            if (encoded.isBlank()) throw new IllegalArgumentException("Missing grave inventory");
 			if (!encoded.isEmpty()) {
 				try {
 					items = InventorySerializer.decode(encoded);
 				} catch (IOException e) {
-					// ignore and fall back below
+					throw new java.io.UncheckedIOException("Unreadable grave inventory", e);
 				}
 			}
 		}
@@ -255,7 +256,7 @@ public class GravesConfig implements ConfigurationSerializable {
 				try {
 					items = InventorySerializer.decode((String) legacyItems);
 				} catch (IOException e) {
-					items = new HashMap<Integer, ItemStack>();
+					throw new java.io.UncheckedIOException("Unreadable legacy inventory", e);
 				}
 			}
 		}

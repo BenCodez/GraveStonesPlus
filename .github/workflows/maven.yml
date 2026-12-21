@@ -12,12 +12,17 @@ on:
   push:
     branches: [ "main" ]
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "31 9 * * *"
 
 permissions:
-  contents: write   # required for dependency submission
+  contents: read
 
 jobs:
   build:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +37,18 @@ jobs:
       - name: Build with Maven
         run: mvn -B -f GraveStonesPlus/pom.xml package
 
+      - name: Compile isolated test plugin
+        run: bash ci/live/compile.sh
+      - run: cp "$RUNNER_TEMP/graves-live/LiveProbe.jar" GraveStonesPlus/target/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-plugins
+          path: |
+            GraveStonesPlus/target/GraveStonesPlus.jar
+            GraveStonesPlus/target/LiveProbe.jar
+          if-no-files-found: error
+          retention-days: 1
+
       # Only submit dependency snapshot on push (not on pull_request)
       - name: Submit Dependency Snapshot
         if: github.event_name == 'push'
@@ -39,3 +56,44 @@ jobs:
         with:
           directory: GraveStonesPlus   # path to pom.xml
           # optional: maven-args: "-DskipTests"
+
+
+  live:
+    needs: build
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [paper, spigot, folia]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-plugins
+          path: GraveStonesPlus/target
+      - name: Prepare server and protocol
+        run: |
+          mkdir -p "$RUNNER_TEMP/graves-live"
+          cp GraveStonesPlus/target/LiveProbe.jar "$RUNNER_TEMP/graves-live/"
+          python3 ci/live/prepare.py ${{ matrix.server }} 1.21.11
+      - name: Death, restart, cancelled claim, payout and second restart
+        run: python3 ci/live/run.py flatfile
+      - name: Repeat using local MySQL
+        if: matrix.server == 'paper' && !cancelled()
+        run: |
+          sudo systemctl start mysql
+          mysql -uroot -proot -e 'CREATE DATABASE gravestones'
+          python3 ci/live/run.py mysql
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: logs-${{ matrix.server }}
+          path: ${{ runner.temp }}/graves-live/*.log
+          retention-days: 3

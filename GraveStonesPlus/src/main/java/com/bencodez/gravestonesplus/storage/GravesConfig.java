@@ -309,7 +309,7 @@ public class GravesConfig implements ConfigurationSerializable {
 	 * @param displayUUID Display entity UUID
 	 * @return Valid enum name
 	 */
-	private static String normalizeDisplayType(String value, UUID displayUUID) {
+	static String normalizeDisplayType(String value, UUID displayUUID) {
 		// Backwards compatibility inference
 		if (value == null || value.trim().isEmpty()) {
 			if (displayUUID != null) {

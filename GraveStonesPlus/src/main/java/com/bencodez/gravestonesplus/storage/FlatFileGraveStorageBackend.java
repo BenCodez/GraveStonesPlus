@@ -19,6 +19,8 @@ public class FlatFileGraveStorageBackend implements GraveStorageBackend {
 		this.graveLocations = graveLocations;
 	}
 
+    List<WithheldMarker> withheldMarkers() { return graveLocations.withheldMarkers(); }
+
     boolean conflictsWithActive(GravesConfig target) {
         return graveLocations.conflictsWithActive(target);
     }

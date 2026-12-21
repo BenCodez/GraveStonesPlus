@@ -30,6 +30,40 @@ class MarkerRestorationRegressionTest {
     private GraveMarkerCleanup cleanup(GraveActionsTest.Harness h, DurableFeatureState state) throws Exception {
         var cleanup = new GraveMarkerCleanup(h.plugin, state); when(h.plugin.getMarkerCleanup()).thenReturn(cleanup); FeaturePersistenceTest.await(cleanup.loaded()); return cleanup;
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void withheldInventoryProtectsOnlyTheMarkerAfterStartup(boolean sql) throws Exception {
+        try (var h = new GraveActionsTest.Harness()) {
+            var marker = new Marker(h);
+            var held = new WithheldMarker(h.owner.getUniqueId(), h.grave.getGravesConfig().getTime(),
+                    h.world.getUID(), 1, 64, 1, "PLAYER_HEAD");
+            var backend = mock(GraveStorageManager.class);
+            when(backend.isMySQL()).thenReturn(sql);
+            when(backend.withheldMarkers()).thenReturn(List.of(held));
+            when(backend.loadMySQLForRestoration()).thenReturn(CompletableFuture.completedFuture(
+                    new GraveStorageManager.RestorationRecords(List.of(), List.of(), List.of(held))));
+            var restoration = new GraveRestoration(h.plugin, backend);
+            when(h.plugin.getGraveRestoration()).thenReturn(restoration);
+            restoration.start();
+            h.drain();
+            assertFalse(restoration.isLoading());
+            assertEquals(h.identity(), restoration.pendingMarkerIdentity(marker.block, Material.PLAYER_HEAD));
+            assertFalse(restoration.hasPending(h.identity()));
+            assertNull(restoration.pendingMarkerIdentity(marker.block, Material.CHEST));
+            var broken = new org.bukkit.event.block.BlockBreakEvent(marker.block, h.owner);
+            new GraveClaimListener(h.plugin).onBlockBreak(broken);
+            assertTrue(broken.isCancelled());
+            var explosion = mock(org.bukkit.event.block.BlockExplodeEvent.class);
+            var affected = new ArrayList<>(List.of(marker.block));
+            when(explosion.blockList()).thenReturn(affected);
+            new GraveBlockProtectionListener(h.plugin).onBlockExplode(explosion);
+            assertTrue(affected.isEmpty());
+            verify(h.owner, never()).giveExp(anyInt());
+            GraveMarkerCleanup.tag(h.plugin, marker.block, h.identity().replace("/64/", "/65/"));
+            assertFalse(restoration.protectsPendingMarker(marker.block));
+            restoration.retire();
+        }
+    }
     private static final class Marker {
         final Block block=mock(Block.class); final Chunk chunk=mock(Chunk.class); final PersistentDataContainer chunkData=mock(PersistentDataContainer.class), tileData=mock(PersistentDataContainer.class);
         final Map<NamespacedKey,String> values=new HashMap<>(), tileValues=new HashMap<>();

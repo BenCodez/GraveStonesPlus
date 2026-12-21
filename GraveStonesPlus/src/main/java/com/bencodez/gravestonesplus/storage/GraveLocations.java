@@ -135,6 +135,35 @@ public class GraveLocations extends YMLFile {
             if (!readableStoredCopy(row)) held.add(identity(row));
         return held;
     }
+    synchronized List<WithheldMarker> withheldMarkers() {
+        java.util.Set<Object> held = heldIdentities();
+        List<WithheldMarker> result = new ArrayList<>();
+        for (Object row : storedRows("graves")) {
+            if (readableStoredCopy(row) && !held.contains(null) && !held.contains(identity(row))) continue;
+            if (row instanceof ReadableProjection projection) row = projection.record;
+            if (row instanceof GravesConfig record) {
+                if (record.isDestroyed() || record.getUuid() == null || record.getWorldId() == null || record.getLocation() == null) continue;
+                org.bukkit.Location loc = record.getLocation();
+                result.add(new WithheldMarker(record.getUuid(), record.getTime(), record.getWorldId(),
+                        loc.getBlockX(), loc.getBlockY(), loc.getBlockZ(), record.getGraveDisplayType()));
+            } else {
+                if (row instanceof org.bukkit.configuration.ConfigurationSection node) row = node.getValues(false);
+                if (!(row instanceof java.util.Map<?, ?> raw) || Boolean.parseBoolean(String.valueOf(raw.get("Destroyed")))) continue;
+                try {
+                    result.add(new WithheldMarker(java.util.UUID.fromString(String.valueOf(raw.get("UUID"))),
+                            Long.parseLong(String.valueOf(raw.get("Time"))), java.util.UUID.fromString(String.valueOf(raw.get("World"))),
+                            Integer.parseInt(String.valueOf(raw.get("X"))), Integer.parseInt(String.valueOf(raw.get("Y"))),
+                            Integer.parseInt(String.valueOf(raw.get("Z"))), GravesConfig.normalizeDisplayType(
+                                    (String) raw.get("GraveDisplayType"), raw.get("DisplayUUID") == null ? null
+                                            : java.util.UUID.fromString(raw.get("DisplayUUID").toString()))));
+                } catch (IllegalArgumentException | ClassCastException incomplete) {
+                    // Never guess an unknown marker's position.
+                }
+            }
+        }
+        return List.copyOf(result);
+    }
+
     private List<GravesConfig> readable(String section) {
         var held = heldIdentities();
         List<GravesConfig> result = new ArrayList<>();

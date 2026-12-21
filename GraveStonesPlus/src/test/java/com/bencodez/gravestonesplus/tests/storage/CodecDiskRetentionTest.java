@@ -86,6 +86,9 @@ class CodecDiskRetentionTest {
                 data.save(file.toFile());
                 return null;
             }).when(locations).setValue(anyString(), any());
+            var flat = new FlatFileGraveStorageBackend(locations);
+            assertTrue(flat.loadGraves().isEmpty());
+            assertEquals(1, com.bencodez.gravestonesplus.tests.TestAccess.withheld(flat).size());
             bukkit.clearInvocations();
             try (var codec = mockStatic(InventorySerializer.class)) {
                 locations.saveSnapshot(List.of(), List.of());

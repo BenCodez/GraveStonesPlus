@@ -124,8 +124,7 @@ final class RecreationNativeMarker {
                 requireActive(); if (!chest.update(false, false)) return false;
             }
             if (blockChanged && finalState instanceof Skull skull) {
-                var player = Bukkit.getOfflinePlayer(owner);
-                skull.setOwningPlayer(player);
+                GraveProfiles.decorate(skull, GraveProfiles.lookup(owner));
                 requireActive(); if (!skull.update(false, false)) return false;
             }
             if (finalState instanceof Chest chest) expectedName = chest.getCustomName();

@@ -76,8 +76,9 @@ public final class LiveProbe extends JavaPlugin implements Listener {
             require(error == null && result == com.bencodez.gravestonesplus.graves.ClaimResult.DENIED,
                     "full inventory result " + result + " " + error);
             require(checkRecord(player) == grave && player.getTotalExperience() == 0, "partial payout");
-            require(player.getInventory().getHelmet() == null
-                    && player.getInventory().getItemInOffHand().getType().isAir(), "premature equipment");
+            ItemStack helmet = player.getInventory().getHelmet();
+            require((helmet == null || helmet.getType().isAir())
+                    && player.getInventory().getItemInOffHand().getType().isAir(), "premature equipment " + helmet + " " + player.getInventory().getItemInOffHand());
             for (int slot = 0; slot < 36; slot++) {
                 require(new ItemStack(Material.COBBLESTONE, 64).equals(player.getInventory().getItem(slot)),
                         "changed full slot " + slot);

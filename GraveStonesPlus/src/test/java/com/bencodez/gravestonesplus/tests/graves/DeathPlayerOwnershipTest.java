@@ -497,6 +497,22 @@ class DeathPlayerOwnershipTest {
             verify(h.ownerInventory).setItem(4, h.cloned);
         }
     }
+    @Test void expiredDuringCreationIsNotRepublishedOrAnnounced() throws Exception {
+        try (var h = new GraveActionsTest.Harness(); var graves = mockConstruction(Grave.class,
+                (grave, context) -> doAnswer(call -> {
+                    when(grave.isRemove()).thenReturn(true);
+                    return null;
+                }).when(grave).checkTimeLimit(nullable(String.class)))) {
+            var listener = new PlayerDeathListener(h.plugin);
+            capture(h, listener, h.owner, h.ownerInventory, h.stored);
+            h.regionWork.remove().run();
+            Grave expired = graves.constructed().getFirst();
+            verify(expired).checkTimeLimit(nullable(String.class));
+            verify(h.plugin, never()).addGrave(expired);
+            verify(expired, never()).loadBlockMeta(any());
+            assertTrue(h.entityWork.isEmpty());
+        }
+    }
     @Test void graveLocationTaskDoesNotReadOrMessageThePlayerUntilItsOwnerRuns() throws Exception {
         try (var h = new GraveActionsTest.Harness(); var graves = mockConstruction(Grave.class)) {
             var listener = new PlayerDeathListener(h.plugin);

@@ -96,7 +96,7 @@ def outage():
     def cut(line):
         if "[LiveProbe] DISCONNECT_DATABASE" in line:
             subprocess.run(["sudo", "systemctl", "stop", "mysql"], check=True, timeout=25)
-            if subprocess.run(["mysqladmin", "-uroot", "-proot", "ping"]).returncode == 0:
+            if subprocess.run(["mysqladmin", "-uroot", "-proot", "ping"], timeout=5).returncode == 0:
                 raise RuntimeError("database still reachable")
             (work / "disconnected").touch()
             for _ in range(150):

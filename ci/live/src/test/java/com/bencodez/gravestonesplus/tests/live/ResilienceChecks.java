@@ -88,7 +88,7 @@ final class ResilienceChecks implements Listener {
                     Grave grave = probe.checkRecord(owner);
                     probe.getLogger().info("DISCONNECT_DATABASE");
                     // Allow 25 seconds for systemctl stop plus time for the reachability check.
-                    waitForCut(owner, grave, 35 * 20);
+                    waitForCut(owner, grave, System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(35));
                 }
                 case "reconnected" -> {
                     require(plugin.getStorageManager().isMySQL(), "storage fallback");
@@ -104,10 +104,10 @@ final class ResilienceChecks implements Listener {
         });
     }
 
-    private void waitForCut(Player owner, Grave grave, int remaining) {
-        require(remaining > 0, "database not disconnected");
+    private void waitForCut(Player owner, Grave grave, long deadline) {
+        require(System.nanoTime() - deadline < 0, "database not disconnected");
         if (!java.nio.file.Files.exists(java.nio.file.Path.of("disconnected"))) {
-            probe.later(owner, 1, () -> waitForCut(owner, grave, remaining - 1));
+            probe.later(owner, 1, () -> waitForCut(owner, grave, deadline));
             return;
         }
         grave.claimAsync(owner).whenComplete((r, e) -> probe.later(owner, 1, () -> {

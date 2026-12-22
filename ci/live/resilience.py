@@ -140,8 +140,6 @@ def hooks():
     plugins = work / "plugins"
     download("https://nexus.bencodez.com/repository/maven-public/me/chancesd/pvpmanager/pvpmanager/4.0.30/pvpmanager-4.0.30.jar",
              plugins / "PvPManager.jar", ("sha256", "3cdcdee7b07374216e3b544c180a8d63e52f06dac1e3bd5278609e62db7b45d1"))
-    download("https://blob.build/dl/Slimefun4/Dev/1160",
-             plugins / "Slimefun.jar", ("sha256", "8aa3ca4bcda767f04713511f2d2fb2be3be0a5a08a8f72543f1fbc4cbd773caa"))
     download("https://repo.codemc.org/repository/maven-public/de/tr7zw/item-nbt-api-plugin/2.16.2/item-nbt-api-plugin-2.16.2.jar",
              plugins / "NBTAPI.jar", ("sha256", "5808e514107bc6c0b62a71f1bfa0a605e5467c7983c70bae2f41ff31b17e4ef4"))
     modrinth("1u6JkXh5", "YFnqiUlL", plugins / "worldedit.jar")
@@ -151,5 +149,15 @@ def hooks():
     boot(work, "extra-hooks")
 
 
+def slimefun():
+    from prepare import prepare
+    prepare("paper", "1.20.4")
+    work = ROOT / "slimefun"
+    fixture(work)
+    download("https://jitpack.io/com/github/Slimefun/Slimefun4/RC-36/Slimefun4-RC-36.jar",
+             work / "plugins/Slimefun.jar", ("sha256", "707eb1cbdb84adcab841487ecb172bda8ddeaff156cc700245bda61af99c5f4b"))
+    boot(work, "extra-slimefun")
+
+
 if __name__ == "__main__":
-    {"upgrade": upgrade, "race": race, "crash": crash, "outage": outage, "hooks": hooks}[sys.argv[1]]()
+    {"slimefun": slimefun, "upgrade": upgrade, "race": race, "crash": crash, "outage": outage, "hooks": hooks}[sys.argv[1]]()

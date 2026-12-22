@@ -15,8 +15,20 @@ final class IntegrationChecks {
         return Bukkit.getPluginManager().getPlugin(plugin).getClass().getClassLoader().loadClass(name);
     }
 
+    static void slimefun(LiveProbe probe, GraveStonesPlus plugin) {
+        require(Bukkit.getPluginManager().isPluginEnabled("Slimefun"), "Slimefun not enabled");
+        try {
+            var sf = api("Slimefun", "io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem");
+            Object sword = sf.getMethod("getById", String.class).invoke(null, "SOULBOUND_SWORD");
+            require(sword != null && plugin.getSlimefun().isSoulBoundItem((ItemStack) sf.getMethod("getItem").invoke(sword)),
+                    "Slimefun soulbound sword");
+            require(!plugin.getSlimefun().isSoulBoundItem(new ItemStack(Material.DIAMOND)), "ordinary item bound");
+            probe.pass();
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+
     static void exercise(LiveProbe probe, GraveStonesPlus plugin, Player player, Grave grave) {
-        for (String name : List.of("Vault", "Essentials", "WorldEdit", "WorldGuard", "PvPManager", "NBTAPI", "Slimefun"))
+        for (String name : List.of("Vault", "Essentials", "WorldEdit", "WorldGuard", "PvPManager", "NBTAPI"))
             require(Bukkit.getPluginManager().isPluginEnabled(name), name + " not enabled");
         require(plugin.getPvpManager().canHaveGrave(player), "peaceful player blocked");
         require(plugin.isNbtAPIHooked(), "NBTAPI missing");
@@ -42,10 +54,6 @@ final class IntegrationChecks {
             nbt.getMethod("setString", String.class, String.class).invoke(tagged, "Soulbound", "yes");
             require(rules.evaluate((ItemStack) nbt.getMethod("getItem").invoke(tagged)) == ItemRuleEvaluator.Outcome.IGNORE,
                     "NBT exclusion");
-            var sf = api("Slimefun", "io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem");
-            Object sword = sf.getMethod("getById", String.class).invoke(null, "SOULBOUND_SWORD");
-            require(sword != null && plugin.getSlimefun().isSoulBoundItem((ItemStack) sf.getMethod("getItem").invoke(sword)),
-                    "Slimefun soulbound sword");
             var vault = api("Vault", "net.milkbowl.vault.economy.Economy");
             Object economy = Bukkit.getServicesManager().load(vault);
             require(economy != null, "missing economy provider");

@@ -150,6 +150,20 @@ jobs:
           cp GraveStonesPlus/target/LiveProbe.jar "$RUNNER_TEMP/graves-live/"
           python3 ci/live/prepare.py ${{ matrix.server }} "$VERSION"
           python3 ci/live/run.py flatfile
+      - uses: actions/setup-java@v4
+        if: matrix.server == 'paper' && !cancelled()
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Slimefun soulbound items on Paper 1.20.4
+        if: matrix.server == 'paper' && !cancelled()
+        run: |
+          export RUNNER_TEMP="$RUNNER_TEMP/slimefun"
+          mkdir -p "$RUNNER_TEMP/graves-live"
+          cp GraveStonesPlus/target/LiveProbe.jar "$RUNNER_TEMP/graves-live/"
+          sed "s/api-version: '1.21'/api-version: '1.20'/" ci/live/plugin.yml > "$RUNNER_TEMP/plugin.yml"
+          jar uf "$RUNNER_TEMP/graves-live/LiveProbe.jar" -C "$RUNNER_TEMP" plugin.yml
+          python3 ci/live/resilience.py slimefun
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -157,4 +171,5 @@ jobs:
           path: |
             ${{ runner.temp }}/graves-live/*.log
             ${{ runner.temp }}/older/graves-live/*.log
+            ${{ runner.temp }}/slimefun/graves-live/*.log
           retention-days: 3

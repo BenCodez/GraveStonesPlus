@@ -99,7 +99,7 @@ def boot(directory, scenario, checkpoint=None):
                     raise RuntimeError("server stopped before completing " + scenario)
                 if "PROBE_FAILED" in line or "Could not pass event" in line or "Error occurred while enabling" in line:
                     raise RuntimeError(line)
-                if client is None and "Done (" in line and "For help" in line:
+                if scenario != "extra-slimefun" and client is None and "Done (" in line and "For help" in line:
                     client = pool.submit(play, ROOT, controls)
                     if scenario.startswith("extra-race") or scenario == "extra-hooks":
                         helper = pool.submit(play, ROOT, queue.Queue(), "HelperTester")
@@ -114,7 +114,7 @@ def boot(directory, scenario, checkpoint=None):
                 if client and "[LiveProbe] PROBE_ACTION " in line:
                     interact = interact or controls.get(timeout=5)
                     interact(line.split("PROBE_ACTION ", 1)[1].strip())
-                if client and "[LiveProbe] PROBE_PASSED " + scenario in line:
+                if (client or scenario == "extra-slimefun") and "[LiveProbe] PROBE_PASSED " + scenario in line:
                     passed = True
                     break
             if not passed:
@@ -161,6 +161,16 @@ def boot(directory, scenario, checkpoint=None):
             seen = set(re.findall(r"\[LiveProbe\] FEATURE_OK " + re.escape(scenario) + r" ([a-z-]+)", log))
             if required - seen:
                 raise RuntimeError(f"{scenario} missing feature checks {sorted(required - seen)}")
+        if scenario == "extra-outage" and "[LiveProbe] OUTAGE_RESULT HELD" in log:
+            # JDBC may exhaust its deadline before the service resumes. Only a
+            # durable, explicitly retained transition qualifies for replay.
+            expected = ("SQL transition retained for durable recovery; SQL acknowledgment unavailable.",
+                        "Grave payout completed but completion record could not be saved; durable reservation still prevents replay.")
+            before, _, after = log.partition("[LiveProbe] DISCONNECT_DATABASE")
+            if not all(after.count(message) == 1 for message in expected):
+                raise RuntimeError("missing retained transition evidence")
+            log = before + "\n".join(line for line in after.splitlines()
+                    if not line.endswith(expected + ("[STDERR] Unable to obtain a SQL pool connection",)))
         error = re.search(r"[ /](?:ERROR|SEVERE)\]:\s*\[GraveStonesPlus\].*", log)
         if error:
             raise RuntimeError(error.group())

@@ -91,8 +91,12 @@ final class ResilienceChecks implements Listener {
                 }
                 case "reconnected" -> {
                     require(plugin.getStorageManager().isMySQL(), "storage fallback");
-                    Grave broken = plugin.getBrokenGraves(owner).getFirst();
-                    expect(owner, broken.claimAsync(owner), ClaimResult.DENIED, () -> probe.checkPaid(owner));
+                    var history = plugin.getBrokenGraves(owner);
+                    require(history.size() == 1, "outage history count");
+                    Grave broken = history.getFirst();
+                    String id = GraveIdentity.of(broken.getGravesConfig());
+                    expect(owner, plugin.getGraveClaimLedger().isArchived(id), true, () ->
+                        expect(owner, broken.claimAsync(owner), ClaimResult.DENIED, () -> probe.checkPaid(owner)));
                 }
                 default -> throw new AssertionError(phase);
             }
@@ -105,7 +109,11 @@ final class ResilienceChecks implements Listener {
             probe.later(owner, 1, () -> waitForCut(owner, grave, remaining - 1));
             return;
         }
-        expect(owner, grave.claimAsync(owner), ClaimResult.COMPLETED, () -> probe.checkPaid(owner));
+        grave.claimAsync(owner).whenComplete((r, e) -> probe.later(owner, 1, () -> {
+            require(e == null && (r == ClaimResult.COMPLETED || r == ClaimResult.HELD), "outage " + r + " " + e);
+            probe.getLogger().info("OUTAGE_RESULT " + r);
+            probe.checkPaid(owner);
+        }));
     }
 
     @EventHandler(priority = EventPriority.LOWEST) public void experience(PlayerDeathEvent event) {

@@ -24,6 +24,16 @@ public final class LiveProbe extends JavaPlugin implements Listener {
 
     @Override public void onEnable() {
         plugin = JavaPlugin.getPlugin(GraveStonesPlus.class);
+        if (scenario.equals("extra-slimefun")) {
+            getServer().getScheduler().runTaskLater(this, () -> {
+                try { IntegrationChecks.slimefun(this, plugin); }
+                catch (Throwable failure) {
+                    getLogger().severe("PROBE_FAILED " + failure);
+                    failure.printStackTrace();
+                }
+            }, 60L);
+            return;
+        }
         if (scenario.equals("extra-legacy")) {
             getServer().getPluginManager().registerEvents(new LegacyWriter(this, plugin), this);
             return;

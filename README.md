@@ -132,8 +132,8 @@ On Folia, grave chunk preparation loads on the location owner and retains a
 six-second location-scheduler task. Folia owns that task's temporary region ticket;
 the plugin does not read or change the world's persistent force-loaded flag from
 a region thread. This keeps marker creation on its correct owner without leaving
-a persistent force-load behind. Bukkit/Paper retain the existing force-load and
-release behavior. This change does not make every legacy death/respawn path or
+a persistent force-load behind. Bukkit and Paper use a temporary plugin ticket for six seconds where supported.
+Existing administrator force-loads remain unchanged. This change does not make every legacy death/respawn path or
 cross-region recovery scenario verified on Folia.
 
 Reload reads bounded file contents on the I/O worker, then prepares general

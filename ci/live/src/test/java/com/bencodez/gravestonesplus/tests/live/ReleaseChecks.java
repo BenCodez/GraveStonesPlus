@@ -52,14 +52,14 @@ final class ReleaseChecks implements Listener {
         probe.getLogger().info("INVALID_RELOAD");
         var invalid = plugin.reloadAsync();
         require(!invalid.isDone() && plugin.reloadAsync().isCompletedExceptionally(), "overlapping reload accepted");
-        invalid.whenComplete((ignored, problem) -> probe.later(owner, 2, () -> {
+        invalid.whenComplete((ignored, problem) -> probe.ticks(owner, 2, () -> {
             require(problem != null && plugin.getConfigFile() == before && before.isRequireInventorySpace(),
                     "invalid reload replaced settings");
             try { Files.writeString(path, original); }
             catch (java.io.IOException error) { throw new AssertionError(error); }
-            plugin.reloadAsync().whenComplete((done, error) -> probe.later(owner, 2, () -> {
+            plugin.reloadAsync().whenComplete((done, error) -> probe.ticks(owner, 2, () -> {
                 require(error == null && probe.checkRecord(owner) == grave, "reload recovery " + error);
-                grave.claimAsync(owner).whenComplete((result, failure) -> probe.later(owner, 3, () -> {
+                grave.claimAsync(owner).whenComplete((result, failure) -> probe.ticks(owner, 3, () -> {
                     require(failure == null && result == ClaimResult.COMPLETED, "healthy claim " + result);
                     probe.checkPaid(owner);
                 }));
@@ -72,19 +72,19 @@ final class ReleaseChecks implements Listener {
         if (joins.incrementAndGet() != (pair ? 2 : 1)) return;
         Player owner = Bukkit.getPlayerExact("PerkTester");
         Player helper = Bukkit.getPlayerExact("HelperTester");
-        probe.later(owner, 12, () -> {
+        probe.ticks(owner, 30, () -> {
             switch (phase) {
                 case "regions-check" -> {
                     empty(owner);
                     require(plugin.getGraves(owner).isEmpty(), "owner replay");
-                    probe.later(helper, 1, () -> probe.checkPaid(helper));
+                    probe.ticks(helper, 1, () -> probe.checkPaid(helper));
                 }
                 case "regions", "quit" -> authorize(owner, helper);
                 case "return" -> {
                     empty(helper);
                     empty(owner);
                     Grave grave = probe.checkRecord(owner);
-                    grave.claimAsync(owner).whenComplete((result, failure) -> probe.later(owner, 3, () -> {
+                    grave.claimAsync(owner).whenComplete((result, failure) -> probe.ticks(owner, 3, () -> {
                         require(result == ClaimResult.COMPLETED && failure == null, "retry after logout " + result);
                         empty(helper);
                         probe.checkPaid(owner);
@@ -96,7 +96,7 @@ final class ReleaseChecks implements Listener {
                     var payment = grave.recoverPaid(owner, 14);
                     require(!payment.isDone(), "claim never entered reservation");
                     permission.remove();
-                    payment.whenComplete((result, failure) -> probe.later(owner, 2, () -> {
+                    payment.whenComplete((result, failure) -> probe.ticks(owner, 2, () -> {
                         require(failure == null && result == ClaimResult.DENIED && probe.checkRecord(owner) == grave,
                                 "revocation failed " + result);
                         empty(owner);
@@ -108,7 +108,7 @@ final class ReleaseChecks implements Listener {
                     Location far = owner.getWorld().getSpawnLocation().clone().add(512, 0, 512);
                     far.setY(far.getWorld().getHighestBlockYAt(far) + 1);
                     require(owner.teleport(far), "cargo teleport");
-                    probe.later(owner, 15, () -> {
+                    probe.ticks(owner, 15, () -> {
                         cargo().forEach((slot, item) -> owner.getInventory().setItem(slot, item));
                         owner.setHealth(0);
                     });
@@ -120,12 +120,12 @@ final class ReleaseChecks implements Listener {
                     Grave grave = graves.getFirst();
                     Location loc = grave.getGravesConfig().getLocation().clone();
                     require(owner.teleport(loc.clone().add(2, 1, 0)), "visit marker");
-                    probe.later(owner, 45, () -> cycle(owner, grave, loc, 2, 3));
+                    probe.ticks(owner, 45, () -> cycle(owner, grave, loc, 2, 3));
                 }
                 case "check" -> { verifyCargo(owner); probe.pass(); }
                 case "load" -> {
                     empty(helper);
-                    probe.checkRecord(owner).claimAsync(owner).whenComplete((r, e) -> probe.later(owner, 4, () -> {
+                    probe.checkRecord(owner).claimAsync(owner).whenComplete((r, e) -> probe.ticks(owner, 4, () -> {
                         require(r == ClaimResult.COMPLETED && e == null, "load warmup");
                         reset(owner);
                         next();
@@ -141,14 +141,14 @@ final class ReleaseChecks implements Listener {
         Grave grave = probe.checkRecord(owner);
         owner.addAttachment(probe, "GraveStonesPlus.Trust", true);
         grave.grantHelper(owner, helper.getUniqueId(), Kind.RECOVER, System.currentTimeMillis() + 600000)
-            .whenComplete((allowed, error) -> probe.later(helper, 2, () -> {
+            .whenComplete((allowed, error) -> probe.ticks(helper, 2, () -> {
                 require(Boolean.TRUE.equals(allowed) && error == null, "helper grant");
                 empty(helper);
                 if (phase.equals("quit")) {
                     var claim = grave.claimAsync(helper);
                     require(!claim.isDone(), "expected pending reservation");
                     helper.kickPlayer("release-test");
-                    claim.whenComplete((r, e) -> probe.later(owner, 5, () -> {
+                    claim.whenComplete((r, e) -> probe.ticks(owner, 5, () -> {
                         require(!helper.isOnline() && r == ClaimResult.DENIED && e == null
                                 && probe.checkRecord(owner) == grave, "disconnect result " + r + " " + e);
                         empty(owner);
@@ -160,14 +160,14 @@ final class ReleaseChecks implements Listener {
                 Location marker = grave.getGravesConfig().getLocation().clone();
                 Location far = marker.clone().add(2048, 3, 2048);
                 plugin.getBukkitScheduler().getFoliaLib().getImpl().teleportAsync(helper, far)
-                    .whenComplete((ok, failure) -> probe.later(helper, 15, () -> {
+                    .whenComplete((ok, failure) -> probe.ticks(helper, 15, () -> {
                         require(Boolean.TRUE.equals(ok) && failure == null && helper.getLocation().distance(marker) > 1500,
                                 "cross-region teleport " + failure);
                         try {
                             require(Boolean.FALSE.equals(Bukkit.class.getMethod("isOwnedByCurrentRegion", Location.class)
                                     .invoke(null, marker)), "marker still on helper region");
                         } catch (ReflectiveOperationException ex) { throw new AssertionError(ex); }
-                        grave.claimAsync(helper).whenComplete((r, e) -> probe.later(helper, 5, () -> {
+                        grave.claimAsync(helper).whenComplete((r, e) -> probe.ticks(helper, 5, () -> {
                             require(r == ClaimResult.COMPLETED && e == null, "region payout " + r + " " + e);
                             probe.checkPaid(helper);
                         }));
@@ -216,7 +216,7 @@ final class ReleaseChecks implements Listener {
         long actual = lines(loc, grave);
         require(actual == count && grave.isGrave(loc.getBlock()), "marker or text changed " + actual);
         if (left == 0) {
-            grave.claimAsync(owner).whenComplete((r, e) -> probe.later(owner, 10, () -> {
+            grave.claimAsync(owner).whenComplete((r, e) -> probe.ticks(owner, 10, () -> {
                 require(r == ClaimResult.COMPLETED && e == null && lines(loc, grave) == 0, "cargo cleanup " + r);
                 verifyCargo(owner);
                 probe.pass();
@@ -224,7 +224,7 @@ final class ReleaseChecks implements Listener {
             return;
         }
         require(owner.teleport(loc.getWorld().getSpawnLocation()), "leave chunk");
-        probe.later(owner, 30, () -> unload(owner, grave, loc, left, count, 30));
+        probe.ticks(owner, 30, () -> unload(owner, grave, loc, left, count, 90));
     }
 
     private void unload(Player owner, Grave grave, Location loc, int left, long count, int remaining) {
@@ -232,12 +232,12 @@ final class ReleaseChecks implements Listener {
         int x = loc.getBlockX() >> 4, z = loc.getBlockZ() >> 4;
         if (world.isChunkLoaded(x, z)) {
             require(remaining > 0, "chunk did not unload");
-            world.unloadChunk(x, z, true);
-            probe.later(owner, 5, () -> unload(owner, grave, loc, left, count, remaining - 1));
+            if (remaining == 90) world.unloadChunkRequest(x, z);
+            probe.ticks(owner, 5, () -> unload(owner, grave, loc, left, count, remaining - 1));
             return;
         }
         require(owner.teleport(loc.clone().add(2, 1, 0)), "return to marker");
-        probe.later(owner, 45, () -> cycle(owner, grave, loc, left - 1, count));
+        probe.ticks(owner, 45, () -> cycle(owner, grave, loc, left - 1, count));
     }
 
     private static void empty(Player p) {
@@ -266,20 +266,30 @@ final class ReleaseChecks implements Listener {
         require(event.getDroppedExp() == 0 && event.getDrops().isEmpty(), "native payout");
         Player player = event.getEntity();
         probe.getLogger().info("PROBE_ACTION " + (player.getName().equals("HelperTester") ? "helper-respawn" : "respawn"));
-        probe.later(player, 12, () -> {
-            require(!player.isDead() && plugin.getGraves(player).size() == 1, "respawn or capture");
+        awaitCapture(player.getUniqueId(), 40);
+    }
+
+    private void awaitCapture(UUID id, int attempts) {
+        require(attempts > 0, "respawn or capture timed out " + rounds);
+        probe.ticks(Bukkit.getPlayer(id), 5, () -> {
+            Player player = Bukkit.getPlayer(id);
+            if (player.isDead() || plugin.getGraves(player).isEmpty()) {
+                awaitCapture(id, attempts - 1);
+                return;
+            }
+            require(plugin.getGraves(player).size() == 1, "multiple active graves");
             empty(player);
             if (phase.equals("cargo")) { probe.pass(); return; }
             require(phase.equals("load"), "unexpected death");
             Grave grave = plugin.getGraves(player).getFirst();
-            grave.claimAsync(player).whenComplete((r, e) -> probe.later(player, 6, () -> {
+            grave.claimAsync(player).whenComplete((r, e) -> probe.ticks(player, 6, () -> {
                 require(r == ClaimResult.COMPLETED && e == null && plugin.getGraves(player).isEmpty()
                         && player.getTotalExperience() == 17 && player.getInventory().getItem(0)
                         .equals(new ItemStack(Material.DIAMOND, rounds)), "load round " + rounds + " " + r);
                 require(Arrays.stream(player.getInventory().getContents())
                         .filter(i -> i != null && !i.getType().isAir()).count() == 1, "duplicate payout");
                 reset(player);
-                plugin.getFeatureIO().barrier().whenComplete((done, problem) -> probe.later(player, 3, () -> {
+                plugin.getFeatureIO().barrier().whenComplete((done, problem) -> probe.ticks(player, 3, () -> {
                     require(problem == null && !plugin.getFeatureIO().hasQueuedWork()
                             && !plugin.getFeatureIO().hasUnsubmittedAdmissions(), "storage backlog " + rounds);
                     if (rounds == 6) baseline = heapSample();

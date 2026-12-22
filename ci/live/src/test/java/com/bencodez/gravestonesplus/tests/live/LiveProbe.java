@@ -55,7 +55,15 @@ public final class LiveProbe extends JavaPlugin implements Listener {
     }
 
     void later(Player player, long delay, Runnable action) {
-        plugin.getBukkitScheduler().runTaskLater(this, () -> {
+        plugin.getBukkitScheduler().runTaskLater(this, guarded(player, action), delay, player);
+    }
+
+    void ticks(Player player, long ticks, Runnable action) {
+        plugin.getBukkitScheduler().getFoliaLib().getImpl().runAtEntityLater(player, guarded(player, action), ticks);
+    }
+
+    private Runnable guarded(Player player, Runnable action) {
+        return () -> {
             try {
                 require(player.isOnline() && !player.isOp(), "unexpected player state");
                 action.run();
@@ -63,7 +71,7 @@ public final class LiveProbe extends JavaPlugin implements Listener {
                 getLogger().severe("PROBE_FAILED " + failure);
                 failure.printStackTrace();
             }
-        }, delay, player);
+        };
     }
 
     static void require(boolean condition, String message) {

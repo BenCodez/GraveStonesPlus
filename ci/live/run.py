@@ -106,7 +106,7 @@ def boot(directory, scenario, checkpoint=None):
                     if scenario.startswith("extra-race") or scenario in (
                             "extra-hooks", "extra-quit", "extra-return", "extra-load", "extra-regions", "extra-regions-check"):
                         helper = pool.submit(play, ROOT, helper_controls, "HelperTester")
-                    deadline = time.monotonic() + (150 if scenario == "extra-outage" else 75)
+                    deadline = time.monotonic() + (150 if scenario in ("extra-outage", "extra-load", "extra-collect") else 75)
                 if client and checkpoint and checkpoint(line):
                     server.kill()
                     if server.wait(timeout=10) != -9:

@@ -54,7 +54,7 @@ generate-structures=false
 """)
 
 
-def boot(directory, scenario):
+def boot(directory, scenario, checkpoint=None):
     spigot = (ROOT / "platform").read_text().strip() == "spigot"
     # Use the same heap and native runner CPU count on both servers.
     options = ["-Xms512M", "-Xmx2G"]
@@ -77,12 +77,17 @@ def boot(directory, scenario):
 
         reader = threading.Thread(target=capture, daemon=True)
         reader.start()
-        pool = ThreadPoolExecutor(max_workers=1)
+        pool = ThreadPoolExecutor(max_workers=2)
+        helper = None
+        killed = False
         client = None
         deadline = time.monotonic() + 300
         passed = False
         try:
             while time.monotonic() < deadline:
+                if helper and helper.done():
+                    helper.result()
+                    raise RuntimeError("helper left")
                 if client and client.done():
                     client.result()
                     raise RuntimeError("player left")
@@ -96,7 +101,16 @@ def boot(directory, scenario):
                     raise RuntimeError(line)
                 if client is None and "Done (" in line and "For help" in line:
                     client = pool.submit(play, ROOT, controls)
-                    deadline = time.monotonic() + 75
+                    if scenario.startswith("extra-race"):
+                        helper = pool.submit(play, ROOT, queue.Queue(), "HelperTester")
+                    deadline = time.monotonic() + (150 if scenario == "extra-outage" else 75)
+                if client and checkpoint and checkpoint(line):
+                    server.kill()
+                    if server.wait(timeout=10) != -9:
+                        raise RuntimeError("child JVM survived SIGKILL")
+                    killed = True
+                    passed = True
+                    break
                 if client and "[LiveProbe] PROBE_ACTION " in line:
                     interact = interact or controls.get(timeout=5)
                     interact(line.split("PROBE_ACTION ", 1)[1].strip())
@@ -122,12 +136,14 @@ def boot(directory, scenario):
                 raise RuntimeError("Spigot or Paper did not stop cleanly")
         if reader.is_alive():
             raise RuntimeError("Incomplete server log")
-        if server.returncode != 0:
+        if server.returncode != 0 and not killed:
             raise RuntimeError(f"Server exited {server.returncode}")
         log = (ROOT / (scenario + ".log")).read_text()
         # Inspect shutdown output too, including warnings missed by severity-only checks.
         log = re.sub(r"\x1b\[[0-9;]*m|§.", "", log)
-        if (ROOT / "platform").read_text().strip() in ("paper", "spigot"):
+        if "PROBE_FAILED" in log:
+            raise RuntimeError("probe failure during " + scenario)
+        if not scenario.startswith("extra-") and (ROOT / "platform").read_text().strip() in ("paper", "spigot"):
             if scenario.endswith("-death"):
                 required = {"items-and-fee", "policies-and-placement", "protection"}
                 if scenario == "paid-death":
@@ -145,6 +161,10 @@ def boot(directory, scenario):
             seen = set(re.findall(r"\[LiveProbe\] FEATURE_OK " + re.escape(scenario) + r" ([a-z-]+)", log))
             if required - seen:
                 raise RuntimeError(f"{scenario} missing feature checks {sorted(required - seen)}")
+        if scenario == "extra-outage":
+            # Only the injected disconnect may prevent acknowledgment.
+            log = "\n".join(line for line in log.splitlines() if not any(msg in line for msg in (
+                "SQL transition retained for durable recovery", "Grave payout completed but completion record could not be saved")))
         error = re.search(r"[ /](?:ERROR|SEVERE)\]:\s*\[GraveStonesPlus\].*", log)
         if error:
             raise RuntimeError(error.group())
@@ -198,5 +218,6 @@ if __name__ == "__main__":
         boot(work, case + "-" + phase)
         if case == "flatfile" and phase == "death" and (ROOT / "platform").read_text().strip() in ("paper", "spigot"):
             shutil.copytree(work, ROOT / "mysql-migrated")
+            shutil.copytree(work, ROOT / "seed")
             source, = (work / "plugins" / "GraveStonesPlus").rglob("Graves.yml")
             shutil.copy(source, ROOT / "before-claim.yml")

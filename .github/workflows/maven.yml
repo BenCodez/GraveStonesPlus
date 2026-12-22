@@ -37,6 +37,17 @@ jobs:
       - name: Build with Maven
         run: mvn -B -f GraveStonesPlus/pom.xml package
 
+      - uses: actions/checkout@v4
+        with:
+          ref: 6c277cf10a6e1a9a1242e7391e9119a4951377aa # 2.0
+          path: legacy
+          persist-credentials: false
+      - name: Build the 2.0 writer against the same dependencies
+        run: |
+          cp GraveStonesPlus/pom.xml legacy/GraveStonesPlus/
+          mvn -B -o -f legacy/GraveStonesPlus/pom.xml -Dmaven.test.skip=true package
+          cp legacy/GraveStonesPlus/target/GraveStonesPlus.jar GraveStonesPlus/target/legacy.jar
+          cp legacy/GraveStonesPlus/src/main/resources/Config.yml GraveStonesPlus/target/legacy.yml
       - name: Compile isolated test plugin
         run: bash ci/live/compile.sh
       - run: cp "$RUNNER_TEMP/graves-live/"{LiveProbe,ProbeEconomy}.jar GraveStonesPlus/target/
@@ -47,6 +58,8 @@ jobs:
             GraveStonesPlus/target/GraveStonesPlus.jar
             GraveStonesPlus/target/LiveProbe.jar
             GraveStonesPlus/target/ProbeEconomy.jar
+            GraveStonesPlus/target/legacy.jar
+            GraveStonesPlus/target/legacy.yml
           if-no-files-found: error
           retention-days: 1
 
@@ -86,6 +99,15 @@ jobs:
           python3 ci/live/prepare.py ${{ matrix.server }} 1.21.11
       - name: Death, restart, cancelled claim, payout and second restart
         run: python3 ci/live/run.py flatfile
+      - name: Populated 2.0 upgrade and payout restart
+        if: matrix.server != 'folia' && !cancelled()
+        run: python3 ci/live/resilience.py upgrade
+      - name: Two non-op players competing for one grave
+        if: matrix.server != 'folia' && !cancelled()
+        run: python3 ci/live/resilience.py race
+      - name: Creation and claim SIGKILL recovery and 1024-grave benchmark
+        if: matrix.server != 'folia' && !cancelled()
+        run: python3 ci/live/resilience.py crash
       - name: Player head, display entity, PlaceholderAPI, administrative restoration and expiry
         if: matrix.server != 'folia' && !cancelled()
         run: python3 ci/live/run.py markers
@@ -99,7 +121,7 @@ jobs:
           mysql -uroot -proot -e 'CREATE DATABASE gravestones'
           python3 ci/live/run.py mysql
       - name: Convert a stopped flatfile snapshot into an isolated MySQL table
-        if: matrix.server != 'folia' && success()
+        if: matrix.server != 'folia' && !cancelled()
         run: |
           python3 -m venv "$RUNNER_TEMP/converter"
           source "$RUNNER_TEMP/converter/bin/activate"
@@ -110,9 +132,29 @@ jobs:
           mysql -uroot -proot migration < "$RUNNER_TEMP/graves.sql"
           test "$(mysql -uroot -proot -N migration -e 'SELECT COUNT(*) FROM gravestones_graves WHERE broken=0 AND exp=17 AND LENGTH(items_encoded)>8')" = 1
           python ci/live/run.py mysql-migrated
+      - name: Disconnect and reconnect MySQL during recovery
+        if: matrix.server != 'folia' && !cancelled()
+        run: |
+          mysql -uroot -proot -e 'CREATE DATABASE outage CHARACTER SET utf8mb4; CREATE TABLE outage.gravestones_graves LIKE gravestones.gravestones_graves'
+          python3 ci/live/resilience.py outage
+      - name: Real economy, protection and item integrations
+        if: matrix.server == 'paper' && !cancelled()
+        run: python3 ci/live/resilience.py hooks
+      - name: Repeat the flatfile lifecycle on an earlier release
+        if: matrix.server != 'folia' && !cancelled()
+        env:
+          VERSION: ${{ matrix.server == 'paper' && '1.21.9' || '1.21.10' }}
+        run: |
+          export RUNNER_TEMP="$RUNNER_TEMP/older"
+          mkdir -p "$RUNNER_TEMP/graves-live"
+          cp GraveStonesPlus/target/LiveProbe.jar "$RUNNER_TEMP/graves-live/"
+          python3 ci/live/prepare.py ${{ matrix.server }} "$VERSION"
+          python3 ci/live/run.py flatfile
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: logs-${{ matrix.server }}
-          path: ${{ runner.temp }}/graves-live/*.log
+          path: |
+            ${{ runner.temp }}/graves-live/*.log
+            ${{ runner.temp }}/older/graves-live/*.log
           retention-days: 3

@@ -32,7 +32,7 @@ def string(value):
     return varint(len(data)) + data
 
 
-def play(root, controls):
+def play(root, controls, username="PerkTester"):
     import io
     packets = json.loads((root / "packets.json").read_text())
     version = json.loads((root / "version.json").read_text())
@@ -58,7 +58,7 @@ def play(root, controls):
             reply("client_command", varint(0))
 
         send(0, varint(protocol) + string("127.0.0.1") + struct.pack(">H", 25565) + varint(2))
-        send(0, string("PerkTester") + uuid.UUID(int=1).bytes)
+        send(0, string(username) + uuid.UUID(int=1 if username == "PerkTester" else 2).bytes)
         names = {state: {p["protocol_id"]: key.split(":")[-1]
                          for key, p in packets[state]["clientbound"].items()}
                  for state in ("login", "configuration", "play")}

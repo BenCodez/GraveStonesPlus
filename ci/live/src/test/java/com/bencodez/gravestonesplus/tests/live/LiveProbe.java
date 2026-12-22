@@ -14,7 +14,7 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
-/** Runs only in disposable servers, with one whitelisted non-op client. */
+/** Runs only in disposable servers, with whitelisted non-op client. */
 public final class LiveProbe extends JavaPlugin implements Listener {
     private final String scenario = System.getProperty("live.scenario");
     private GraveStonesPlus plugin;
@@ -24,6 +24,24 @@ public final class LiveProbe extends JavaPlugin implements Listener {
 
     @Override public void onEnable() {
         plugin = JavaPlugin.getPlugin(GraveStonesPlus.class);
+        if (scenario.equals("extra-slimefun")) {
+            getServer().getScheduler().runTaskLater(this, () -> {
+                try { IntegrationChecks.slimefun(this, plugin); }
+                catch (Throwable failure) {
+                    getLogger().severe("PROBE_FAILED " + failure);
+                    failure.printStackTrace();
+                }
+            }, 60L);
+            return;
+        }
+        if (scenario.equals("extra-legacy")) {
+            getServer().getPluginManager().registerEvents(new LegacyWriter(this, plugin), this);
+            return;
+        }
+        if (scenario.startsWith("extra-")) {
+            getServer().getPluginManager().registerEvents(new ResilienceChecks(this, plugin, scenario.substring(6)), this);
+            return;
+        }
         getServer().getPluginManager().registerEvents(this, this);
         if (!plugin.getBukkitScheduler().getFoliaLib().isFolia()) {
             features = new FeatureChecks(this, plugin, scenario);
@@ -151,7 +169,7 @@ public final class LiveProbe extends JavaPlugin implements Listener {
         }
     }
 
-    private Grave checkRecord(Player player) {
+    Grave checkRecord(Player player) {
         var graves = plugin.getGraves(player);
         require(graves.size() == 1, "expected one active grave, got " + graves.size());
         Grave grave = graves.getFirst();
@@ -164,7 +182,7 @@ public final class LiveProbe extends JavaPlugin implements Listener {
         return grave;
     }
 
-    private void checkPaid(Player player) {
+    void checkPaid(Player player) {
         require(plugin.getGraves(player).isEmpty(), "grave still claimable");
         var inventory = player.getInventory();
         require(inventory.getItem(0).equals(new ItemStack(Material.DIAMOND, 13)), "wrong main stack");
@@ -177,5 +195,5 @@ public final class LiveProbe extends JavaPlugin implements Listener {
         else pass();
     }
 
-    private void pass() { getLogger().info("PROBE_PASSED " + scenario); }
+    void pass() { getLogger().info("PROBE_PASSED " + scenario); }
 }

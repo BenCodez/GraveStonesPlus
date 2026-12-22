@@ -87,7 +87,8 @@ final class ResilienceChecks implements Listener {
                     require(plugin.getStorageManager().isMySQL(), "not using MySQL");
                     Grave grave = probe.checkRecord(owner);
                     probe.getLogger().info("DISCONNECT_DATABASE");
-                    waitForCut(owner, grave, 40);
+                    // Allow 25 seconds for systemctl stop plus time for the reachability check.
+                    waitForCut(owner, grave, 35 * 20);
                 }
                 case "reconnected" -> {
                     require(plugin.getStorageManager().isMySQL(), "storage fallback");

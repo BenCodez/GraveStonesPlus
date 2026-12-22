@@ -101,7 +101,7 @@ def boot(directory, scenario, checkpoint=None):
                     raise RuntimeError(line)
                 if client is None and "Done (" in line and "For help" in line:
                     client = pool.submit(play, ROOT, controls)
-                    if scenario.startswith("extra-race"):
+                    if scenario.startswith("extra-race") or scenario == "extra-hooks":
                         helper = pool.submit(play, ROOT, queue.Queue(), "HelperTester")
                     deadline = time.monotonic() + (150 if scenario == "extra-outage" else 75)
                 if client and checkpoint and checkpoint(line):
@@ -161,10 +161,6 @@ def boot(directory, scenario, checkpoint=None):
             seen = set(re.findall(r"\[LiveProbe\] FEATURE_OK " + re.escape(scenario) + r" ([a-z-]+)", log))
             if required - seen:
                 raise RuntimeError(f"{scenario} missing feature checks {sorted(required - seen)}")
-        if scenario == "extra-outage":
-            # Only the injected disconnect may prevent acknowledgment.
-            log = "\n".join(line for line in log.splitlines() if not any(msg in line for msg in (
-                "SQL transition retained for durable recovery", "Grave payout completed but completion record could not be saved")))
         error = re.search(r"[ /](?:ERROR|SEVERE)\]:\s*\[GraveStonesPlus\].*", log)
         if error:
             raise RuntimeError(error.group())

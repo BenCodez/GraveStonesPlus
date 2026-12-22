@@ -21,6 +21,19 @@ final class IntegrationChecks {
         require(plugin.getPvpManager().canHaveGrave(player), "peaceful player blocked");
         require(plugin.isNbtAPIHooked(), "NBTAPI missing");
         try {
+            var helper = Bukkit.getPlayerExact("HelperTester");
+            require(helper != null && !helper.isOp(), "combat opponent");
+            var hit = new org.bukkit.event.block.BlockBreakEvent(grave.getGravesConfig().getLocation().getBlock(), helper);
+            Bukkit.getPluginManager().callEvent(hit);
+            require(hit.isCancelled() && plugin.isLiveGrave(grave), "marker protection alongside WorldGuard");
+            var combat = api("PvPManager", "me.chancesd.pvpmanager.player.CombatPlayer");
+            var get = combat.getMethod("get", Player.class);
+            Object actor = get.invoke(null, player);
+            combat.getMethod("tag", boolean.class, combat).invoke(actor, true, get.invoke(null, helper));
+            require(!plugin.getPvpManager().canHaveGrave(player), "tagged player allowed a grave");
+            var reason = api("PvPManager", "me.chancesd.pvpmanager.player.UntagReason");
+            combat.getMethod("untag", reason).invoke(actor, reason.getField("PLUGIN_API").get(null));
+            require(plugin.getPvpManager().canHaveGrave(player), "untag failed");
             var rules = ItemRuleEvaluator.forPlayer(plugin, player);
             var item = new ItemStack(Material.DIAMOND);
             require(rules.evaluate(item) == ItemRuleEvaluator.Outcome.GRAVE_DEFAULT, "ordinary diamond");

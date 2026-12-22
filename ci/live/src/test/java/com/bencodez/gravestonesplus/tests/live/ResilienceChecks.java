@@ -28,7 +28,7 @@ final class ResilienceChecks implements Listener {
     }
 
     @EventHandler public void join(PlayerJoinEvent event) {
-        if (++joined != (phase.startsWith("race") ? 2 : 1)) return;
+        if (++joined != (phase.startsWith("race") || phase.equals("hooks") ? 2 : 1)) return;
         Player owner = Bukkit.getPlayerExact("PerkTester");
         probe.later(owner, 6, () -> {
             switch (phase) {
@@ -105,10 +105,7 @@ final class ResilienceChecks implements Listener {
             probe.later(owner, 1, () -> waitForCut(owner, grave, remaining - 1));
             return;
         }
-        grave.claimAsync(owner).whenComplete((r, e) -> probe.later(owner, 1, () -> {
-            require(e == null && (r == ClaimResult.COMPLETED || r == ClaimResult.HELD), "outage " + r + " " + e);
-            probe.checkPaid(owner);
-        }));
+        expect(owner, grave.claimAsync(owner), ClaimResult.COMPLETED, () -> probe.checkPaid(owner));
     }
 
     @EventHandler(priority = EventPriority.LOWEST) public void experience(PlayerDeathEvent event) {

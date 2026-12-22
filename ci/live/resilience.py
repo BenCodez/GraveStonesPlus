@@ -33,12 +33,17 @@ def upgrade():
     boot(work, "extra-upgraded")
 
 
-def race():
-    work = shutil.copytree(ROOT / "seed", ROOT / "race")
+def pair(name):
+    work = shutil.copytree(ROOT / "seed", ROOT / name)
     whitelist = work / "whitelist.json"
     users = json.loads(whitelist.read_text())
     users.append({"name": "HelperTester", "uuid": "f56a0aaa-b57f-355b-8dad-58187ad2f64b"})
     whitelist.write_text(json.dumps(users))
+    return work
+
+
+def race():
+    work = pair("race")
     boot(work, "extra-race")
     boot(work, "extra-race-restart")
 
@@ -78,12 +83,15 @@ def outage():
     source.unlink()
     config = folder / "Config.yml"
     config.write_text((ROOT / "mysql-migrated" / PLUGIN / "Config.yml").read_text().replace(
-        'Database: "migration"', 'Database: "outage"'))
+        'Database: "migration"', 'Database: "outage"\n  UseSSL: true'))
     if 'Database: "outage"' not in config.read_text():
         raise RuntimeError("outage database not selected")
     mysql = ["mysql", "-uroot", "-proot", "-N", "outage"]
     with (ROOT.parent / "graves.sql").open() as sql:
         subprocess.run(mysql, stdin=sql, check=True)
+
+    if any(folder.rglob("*.sql")):
+        raise RuntimeError("dirty journal before outage")
 
     def cut(line):
         if "[LiveProbe] DISCONNECT_DATABASE" in line:
@@ -95,6 +103,9 @@ def outage():
                 if any(folder.rglob("*.sql")):
                     time.sleep(1)
                     subprocess.run(["sudo", "systemctl", "start", "mysql"], check=True, timeout=30)
+                    # Verify the restarted test account can authenticate over TLS.
+                    subprocess.run(mysql + ["--protocol=TCP", "--ssl-mode=REQUIRED", "-e", "SELECT 1"],
+                                   check=True, timeout=10)
                     return False
                 time.sleep(.1)
             raise RuntimeError("no durable SQL intent during outage")
@@ -112,29 +123,30 @@ def outage():
         raise RuntimeError("unsettled journal or incorrect database state " + rows)
 
 
-def modrinth(slug, target):
-    versions = download("https://api.modrinth.com/v2/project/" + slug + "/version")
-    release = next(v for v in versions if "1.21.11" in v["game_versions"]
-                   and "paper" in v["loaders"] and v["version_type"] == "release")
+def modrinth(project, version, target):
+    release = download("https://api.modrinth.com/v2/version/" + version)
+    if release["project_id"] != project or release["id"] != version:
+        raise RuntimeError("unexpected release " + version)
     jar = next(f for f in release["files"] if f["primary"])
-    if not jar["url"].startswith("https://cdn.modrinth.com/data/" + release["project_id"] + "/"):
-        raise RuntimeError("unexpected artifact " + slug)
-    print(slug, release["id"], jar["filename"], flush=True)
+    if not jar["url"].startswith("https://cdn.modrinth.com/data/" + project + "/versions/" + version + "/"):
+        raise RuntimeError("unexpected artifact " + version)
+    print(project, release["id"], jar["filename"], flush=True)
     download(jar["url"], target, ("sha512", jar["hashes"]["sha512"]))
 
 
 def hooks():
-    work = shutil.copytree(ROOT / "seed", ROOT / "hooks")
+    work = pair("hooks")
     paid(work)
     plugins = work / "plugins"
     download("https://nexus.bencodez.com/repository/maven-public/me/chancesd/pvpmanager/pvpmanager/4.0.30/pvpmanager-4.0.30.jar",
              plugins / "PvPManager.jar", ("sha256", "3cdcdee7b07374216e3b544c180a8d63e52f06dac1e3bd5278609e62db7b45d1"))
-    download("https://jitpack.io/com/github/Slimefun/Slimefun4/RC-36/Slimefun4-RC-36.jar",
-             plugins / "Slimefun.jar", ("sha256", "707eb1cbdb84adcab841487ecb172bda8ddeaff156cc700245bda61af99c5f4b"))
+    download("https://blob.build/dl/Slimefun4/Dev/1160",
+             plugins / "Slimefun.jar", ("sha256", "8aa3ca4bcda767f04713511f2d2fb2be3be0a5a08a8f72543f1fbc4cbd773caa"))
     download("https://repo.codemc.org/repository/maven-public/de/tr7zw/item-nbt-api-plugin/2.16.2/item-nbt-api-plugin-2.16.2.jar",
              plugins / "NBTAPI.jar", ("sha256", "5808e514107bc6c0b62a71f1bfa0a605e5467c7983c70bae2f41ff31b17e4ef4"))
-    for name in ("worldedit", "worldguard", "essentialsx"):
-        modrinth(name, plugins / (name + ".jar"))
+    modrinth("1u6JkXh5", "YFnqiUlL", plugins / "worldedit.jar")
+    modrinth("DKY9btbd", "pI4UHLJL", plugins / "worldguard.jar")
+    modrinth("hXiIvTyT", "B0EYVC8h", plugins / "essentialsx.jar")
     download("https://github.com/MilkBowl/Vault/releases/download/1.7.3/Vault.jar", plugins / "Vault.jar")
     boot(work, "extra-hooks")
 

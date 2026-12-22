@@ -131,7 +131,7 @@ class GraveRegionOwnershipTest {
                 }
                 verify(chunk).load(false);
                 verify(chunk, never()).isForceLoaded(); verify(chunk, never()).setForceLoaded(anyBoolean());
-                verify(h.scheduler).runTaskLater(eq(h.plugin), any(Runnable.class), eq(120L),
+                verify(h.scheduler).runTaskLater(eq(h.plugin), any(Runnable.class), eq(6L),
                         eq(h.grave.getGravesConfig().getLocation()));
                 assertTrue(h.ownerWork.isEmpty());
             }
@@ -148,15 +148,22 @@ class GraveRegionOwnershipTest {
         }
     }
 
-    @Test void bukkitChunkLoadPreservesExistingForceLoadAndRelease() throws Exception {
+    @Test void bukkitChunkLoadReleasesOnlyItsOwnTemporaryTicket() throws Exception {
         try (var h = new GraveActionsTest.Harness()) {
             var block = mock(Block.class); var chunk = mock(Chunk.class);
             when(h.world.getBlockAt(any(Location.class))).thenReturn(block); when(block.getChunk()).thenReturn(chunk);
+            when(chunk.addPluginChunkTicket(h.plugin)).thenReturn(true, false);
             h.grave.loadChunk(false);
-            verify(chunk).isForceLoaded(); verify(chunk).setForceLoaded(true); verify(chunk).load(false);
+            h.grave.loadChunk(false);
+            verify(chunk, times(2)).isForceLoaded();
+            verify(chunk, never()).setForceLoaded(anyBoolean());
+            verify(chunk, times(2)).load(false);
+            verify(chunk, times(2)).addPluginChunkTicket(h.plugin);
             var release = org.mockito.ArgumentCaptor.forClass(Runnable.class);
-            verify(h.scheduler).runTaskLater(eq(h.plugin), release.capture(), eq(120L), any(Location.class));
-            release.getValue().run(); verify(chunk).setForceLoaded(false);
+            verify(h.scheduler).runTaskLater(eq(h.plugin), release.capture(), eq(6L), any(Location.class));
+            verify(chunk, never()).removePluginChunkTicket(h.plugin);
+            release.getValue().run();
+            verify(chunk).removePluginChunkTicket(h.plugin);
         }
     }
 

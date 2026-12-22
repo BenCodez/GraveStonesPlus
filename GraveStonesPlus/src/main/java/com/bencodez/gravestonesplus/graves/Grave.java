@@ -114,7 +114,7 @@ public class Grave {
 	@Getter
 	private volatile ItemDisplay itemDisplay;
 
-	private boolean chunkLoaded = false;
+    private static final long CHUNK_HOLD_SECONDS = 6L;
     void bindCreationDisplay(ItemDisplay display) { itemDisplay = display; }
     /** Death publication is still owned by its native frame through callback-capable chunk/tile access. */
     boolean loadCreationBlockMeta(Block block, java.util.function.BooleanSupplier current) {
@@ -185,51 +185,38 @@ public class Grave {
             Runnable load = () -> {
                 if (!plugin.isEnabled()) return;
                 gravesConfig.getLocation().getBlock().getChunk().load(false);
-                plugin.getBukkitScheduler().runTaskLater(plugin, () -> {}, 20 * 6,
+                plugin.getBukkitScheduler().runTaskLater(plugin, () -> {}, CHUNK_HOLD_SECONDS,
                         gravesConfig.getLocation());
             };
             if (task) plugin.getBukkitScheduler().runTask(plugin, load, gravesConfig.getLocation());
             else load.run();
             return;
         }
-		if (task) {
-			plugin.getBukkitScheduler().runTask(plugin, new Runnable() {
-
-				@Override
-				public void run() {
-					Block block = gravesConfig.getLocation().getBlock();
-					if (!block.getChunk().isForceLoaded()) {
-						block.getChunk().setForceLoaded(true);
-						block.getChunk().load(false);
-						chunkLoaded = true;
-						unLoadChunk();
-					}
-				}
-			}, gravesConfig.getLocation());
-		} else {
-			Block block = gravesConfig.getLocation().getBlock();
-			if (!block.getChunk().isForceLoaded()) {
-				block.getChunk().setForceLoaded(true);
-				block.getChunk().load(false);
-				chunkLoaded = true;
-				unLoadChunk();
-			}
-		}
-	}
-
-	private void unLoadChunk() {
-		plugin.getBukkitScheduler().runTaskLater(plugin, new Runnable() {
-
-			@Override
-			public void run() {
-				if (chunkLoaded) {
-					Block block = gravesConfig.getLocation().getBlock();
-					block.getChunk().setForceLoaded(false);
-					chunkLoaded = false;
-				}
-			}
-		}, 20 * 6, gravesConfig.getLocation());
-	}
+        Runnable load = () -> {
+            if (!plugin.isEnabled()) return;
+            org.bukkit.Location location = gravesConfig.getLocation();
+            org.bukkit.Chunk chunk = location.getBlock().getChunk();
+            // Persistent force-load flags survive a stop or crash before the timer fires.
+            // Release only the temporary ticket acquired by this call.
+            if (chunk.isForceLoaded()) return;
+            chunk.load(false);
+            try {
+                if (!chunk.addPluginChunkTicket(plugin)) return;
+            } catch (NoSuchMethodError legacyApi) {
+                // Pre-1.14 servers have no temporary plugin tickets.
+                return;
+            }
+            try {
+                plugin.getBukkitScheduler().runTaskLater(plugin, () -> chunk.removePluginChunkTicket(plugin),
+                        CHUNK_HOLD_SECONDS, location);
+            } catch (RuntimeException rejected) {
+                chunk.removePluginChunkTicket(plugin);
+                throw rejected;
+            }
+        };
+        if (task) plugin.getBukkitScheduler().runTask(plugin, load, gravesConfig.getLocation());
+        else load.run();
+    }
 
 	/**
 	 * Gets the display type stored on this grave, falling back to global config if
@@ -420,6 +407,11 @@ public class Grave {
             removeHologram();
             Location center = gravesConfig.getLocation().getBlock().getLocation().clone().add(.5, 0, .5);
             String identity = GraveIdentity.of(gravesConfig);
+            // Spigot can publish the chunk before its saved entities are visible to
+            // nearby queries. Load the marker chunk's entities before replacing lines.
+            if (!plugin.getBukkitScheduler().getFoliaLib().isFolia()) {
+                center.getBlock().getChunk().getEntities();
+            }
             for (Entity entity : center.getWorld().getNearbyEntities(center, 1, 3, 1)) {
                 // Nearby entities can straddle region boundaries. Inspect and remove on their owner.
                 plugin.getBukkitScheduler().runTask(plugin, () -> reconcileSurvivingHologram(entity, center, identity), entity);

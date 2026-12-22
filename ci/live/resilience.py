@@ -146,6 +146,18 @@ def hooks():
     modrinth("DKY9btbd", "pI4UHLJL", plugins / "worldguard.jar")
     modrinth("hXiIvTyT", "B0EYVC8h", plugins / "essentialsx.jar")
     download("https://github.com/MilkBowl/Vault/releases/download/1.7.3/Vault.jar", plugins / "Vault.jar")
+    regions = plugins / "WorldGuard/worlds/world/regions.yml"
+    regions.parent.mkdir(parents=True, exist_ok=True)
+    regions.write_text("""regions:
+  release_control:
+    type: cuboid
+    min: {x: 64, y: -64, z: 0}
+    max: {x: 70, y: 319, z: 7}
+    priority: 0
+    members: {}
+    owners: {}
+    flags: {block-break: deny}
+""")
     boot(work, "extra-hooks")
 
 

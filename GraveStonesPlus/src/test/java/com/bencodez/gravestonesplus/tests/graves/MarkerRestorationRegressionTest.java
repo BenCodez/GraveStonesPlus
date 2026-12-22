@@ -1224,7 +1224,13 @@ class MarkerRestorationRegressionTest {
                 when(entity.getType()).thenReturn(org.bukkit.entity.EntityType.ARMOR_STAND); var data = mock(PersistentDataContainer.class); when(entity.getPersistentDataContainer()).thenReturn(data);
                 when(data.get(any(), eq(PersistentDataType.STRING))).thenReturn(entity == owned ? identity : entity == successor ? "different-grave" : null);
             }
-            when(h.world.getNearbyEntities(any(Location.class), anyDouble(), anyDouble(), anyDouble())).thenReturn(List.of(owned, legacy, successor));
+            var loaded = new java.util.concurrent.atomic.AtomicBoolean();
+            when(marker.chunk.getEntities()).thenAnswer(call -> {
+                loaded.set(true);
+                return new Entity[]{owned, legacy, successor};
+            });
+            when(h.world.getNearbyEntities(any(Location.class), anyDouble(), anyDouble(), anyDouble()))
+                    .thenAnswer(call -> loaded.get() ? List.of(owned, legacy, successor) : List.of());
             h.grave.removeHologramsAround(); verify(owned, never()).remove();
             while (!h.entityWork.isEmpty()) h.entityWork.remove().run();
             verify(owned).remove(); verify(legacy, never()).remove(); verify(successor, never()).remove();

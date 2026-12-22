@@ -38,6 +38,11 @@ public final class LiveProbe extends JavaPlugin implements Listener {
             getServer().getPluginManager().registerEvents(new LegacyWriter(this, plugin), this);
             return;
         }
+        if (java.util.Set.of("extra-regions", "extra-regions-check", "extra-quit", "extra-return", "extra-load", "extra-cargo",
+                "extra-collect", "extra-check", "extra-revoke").contains(scenario)) {
+            getServer().getPluginManager().registerEvents(new ReleaseChecks(this, plugin, scenario.substring(6)), this);
+            return;
+        }
         if (scenario.startsWith("extra-")) {
             getServer().getPluginManager().registerEvents(new ResilienceChecks(this, plugin, scenario.substring(6)), this);
             return;
@@ -50,7 +55,15 @@ public final class LiveProbe extends JavaPlugin implements Listener {
     }
 
     void later(Player player, long delay, Runnable action) {
-        plugin.getBukkitScheduler().runTaskLater(this, () -> {
+        plugin.getBukkitScheduler().runTaskLater(this, guarded(player, action), delay, player);
+    }
+
+    void ticks(Player player, long ticks, Runnable action) {
+        plugin.getBukkitScheduler().getFoliaLib().getImpl().runAtEntityLater(player, guarded(player, action), ticks);
+    }
+
+    private Runnable guarded(Player player, Runnable action) {
+        return () -> {
             try {
                 require(player.isOnline() && !player.isOp(), "unexpected player state");
                 action.run();
@@ -58,7 +71,7 @@ public final class LiveProbe extends JavaPlugin implements Listener {
                 getLogger().severe("PROBE_FAILED " + failure);
                 failure.printStackTrace();
             }
-        }, delay, player);
+        };
     }
 
     static void require(boolean condition, String message) {

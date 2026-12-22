@@ -18,15 +18,20 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class LiveProbe extends JavaPlugin implements Listener {
     private final String scenario = System.getProperty("live.scenario");
     private GraveStonesPlus plugin;
+    private FeatureChecks features;
     private volatile boolean cancelled;
     private volatile boolean cancelNext;
 
     @Override public void onEnable() {
         plugin = JavaPlugin.getPlugin(GraveStonesPlus.class);
         getServer().getPluginManager().registerEvents(this, this);
+        if (!plugin.getBukkitScheduler().getFoliaLib().isFolia()) {
+            features = new FeatureChecks(this, plugin, scenario);
+            getServer().getPluginManager().registerEvents(features, this);
+        }
     }
 
-    private void later(Player player, long delay, Runnable action) {
+    void later(Player player, long delay, Runnable action) {
         plugin.getBukkitScheduler().runTaskLater(this, () -> {
             try {
                 require(player.isOnline() && !player.isOp(), "unexpected player state");
@@ -38,7 +43,7 @@ public final class LiveProbe extends JavaPlugin implements Listener {
         }, delay, player);
     }
 
-    private static void require(boolean condition, String message) {
+    static void require(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
     }
 
@@ -52,20 +57,26 @@ public final class LiveProbe extends JavaPlugin implements Listener {
                 player.getInventory().setItem(0, new ItemStack(Material.DIAMOND, 13));
                 player.getInventory().setHelmet(new ItemStack(Material.IRON_HELMET));
                 player.getInventory().setItemInOffHand(new ItemStack(Material.EMERALD, 3));
+                if (features != null) features.beforeDeath(player);
                 player.setHealth(0);
             } else if (scenario.endsWith("-claim")) {
                 Grave grave = checkRecord(player);
                 require(player.getInventory().isEmpty() && player.getTotalExperience() == 0, "premature reward");
-                cancelNext = true;
-                grave.claimAsync(player).whenComplete((result, error) -> later(player, 2, () -> {
-                    require(error == null && result == com.bencodez.gravestonesplus.graves.ClaimResult.DENIED,
-                            "unexpected cancellation result " + result + " " + error);
-                    require(cancelled && checkRecord(player) == grave, "cancelled claim changed grave");
-                    require(player.getInventory().isEmpty() && player.getTotalExperience() == 0, "cancelled payout");
-                    checkFullInventory(player, grave);
-                }));
+                if (features == null) cancelledClaim(player, grave);
+                else features.restored(player, grave, () -> cancelledClaim(player, grave));
             } else checkPaid(player);
         });
+    }
+
+    private void cancelledClaim(Player player, Grave grave) {
+        cancelNext = true;
+        grave.claimAsync(player).whenComplete((result, error) -> later(player, 2, () -> {
+            require(error == null && result == com.bencodez.gravestonesplus.graves.ClaimResult.DENIED,
+                    "unexpected cancellation result " + result + " " + error);
+            require(cancelled && checkRecord(player) == grave, "cancelled claim changed grave");
+            require(player.getInventory().isEmpty() && player.getTotalExperience() == 0, "cancelled payout");
+            checkFullInventory(player, grave);
+        }));
     }
 
     private void checkFullInventory(Player player, Grave grave) {
@@ -124,9 +135,10 @@ public final class LiveProbe extends JavaPlugin implements Listener {
             }
             later(player, 1, () -> {
                 require(scenario.endsWith("-death") && !player.isDead() && player.getHealth() > 0, "respawn failed");
-                checkRecord(player);
+                Grave grave = checkRecord(player);
                 require(player.getInventory().isEmpty(), "items duplicated on respawn");
-                pass();
+                if (features == null) pass();
+                else features.afterDeath(player, grave, this::pass);
             });
         }, 5L, java.util.concurrent.TimeUnit.SECONDS);
     }
@@ -161,7 +173,8 @@ public final class LiveProbe extends JavaPlugin implements Listener {
         require(java.util.Arrays.stream(inventory.getContents()).filter(i -> i != null && !i.getType().isAir()).count() == 3,
                 "unexpected extra items");
         require(player.getTotalExperience() == 17, "expected 17 XP, got " + player.getTotalExperience());
-        pass();
+        if (features != null && scenario.endsWith("-verify")) features.verifyPaid(player, this::pass);
+        else pass();
     }
 
     private void pass() { getLogger().info("PROBE_PASSED " + scenario); }

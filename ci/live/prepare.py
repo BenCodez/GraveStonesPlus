@@ -62,8 +62,15 @@ def prepare(server, version):
         revisions = ["26.4.1", "26.4", "26.4.1"] if version == "26.4" else [version] * 3
         for attempt, revision in enumerate(revisions):
             try:
-                subprocess.run(["java", "-jar", "BuildTools.jar", "--rev", revision,
-                                "--compile", "SPIGOT"], cwd=tools, check=True, timeout=1500)
+                log = ROOT / f"buildtools-{attempt}.log"
+                with log.open("wb") as output:
+                    try:
+                        subprocess.run(["java", "-jar", "BuildTools.jar", "--rev", revision,
+                                        "--compile", "SPIGOT"], cwd=tools, stdout=output,
+                                       stderr=subprocess.STDOUT, check=True, timeout=1500)
+                    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                        subprocess.run(["tail", "-n", "80", str(log)], check=False)
+                        raise
                 break
             except subprocess.CalledProcessError:
                 # Only retry early network failures, never a completed compilation.

@@ -78,6 +78,8 @@ def boot(directory, scenario, checkpoint=None):
         reader = threading.Thread(target=capture, daemon=True)
         reader.start()
         pool = ThreadPoolExecutor(max_workers=2)
+        helper_action = None
+        helper_controls = queue.Queue()
         helper = None
         killed = False
         client = None
@@ -85,7 +87,7 @@ def boot(directory, scenario, checkpoint=None):
         passed = False
         try:
             while time.monotonic() < deadline:
-                if helper and helper.done():
+                if helper and helper.done() and scenario != "extra-quit":
                     helper.result()
                     raise RuntimeError("helper left")
                 if client and client.done():
@@ -101,8 +103,9 @@ def boot(directory, scenario, checkpoint=None):
                     raise RuntimeError(line)
                 if scenario != "extra-slimefun" and client is None and "Done (" in line and "For help" in line:
                     client = pool.submit(play, ROOT, controls)
-                    if scenario.startswith("extra-race") or scenario == "extra-hooks":
-                        helper = pool.submit(play, ROOT, queue.Queue(), "HelperTester")
+                    if scenario.startswith("extra-race") or scenario in (
+                            "extra-hooks", "extra-quit", "extra-return", "extra-load", "extra-regions", "extra-regions-check"):
+                        helper = pool.submit(play, ROOT, helper_controls, "HelperTester")
                     deadline = time.monotonic() + (150 if scenario == "extra-outage" else 75)
                 if client and checkpoint and checkpoint(line):
                     server.kill()
@@ -112,8 +115,14 @@ def boot(directory, scenario, checkpoint=None):
                     passed = True
                     break
                 if client and "[LiveProbe] PROBE_ACTION " in line:
-                    interact = interact or controls.get(timeout=5)
-                    interact(line.split("PROBE_ACTION ", 1)[1].strip())
+                    cue = line.split("PROBE_ACTION ", 1)[1].strip()
+                    if cue == "helper-respawn":
+                        if not helper_action:
+                            helper_action = helper_controls.get(timeout=5)
+                        helper_action("respawn")
+                    else:
+                        interact = interact or controls.get(timeout=5)
+                        interact(cue)
                 if (client or scenario == "extra-slimefun") and "[LiveProbe] PROBE_PASSED " + scenario in line:
                     passed = True
                     break
@@ -171,6 +180,11 @@ def boot(directory, scenario, checkpoint=None):
                 raise RuntimeError("missing retained transition evidence")
             log = before + "\n".join(line for line in after.splitlines()
                     if not line.endswith(expected + ("[STDERR] Unable to obtain a SQL pool connection",)))
+        if scenario == "extra-damaged":
+            expected = "[GraveStonesPlus] Grave reload owner publication failed; inspect configuration before retrying."
+            if log.count(expected) != 1 or "[LiveProbe] INVALID_RELOAD" not in log:
+                raise RuntimeError("missing failed configuration reload")
+            log = "\n".join(line for line in log.splitlines() if not line.endswith(expected))
         error = re.search(r"[ /](?:ERROR|SEVERE)\]:\s*\[GraveStonesPlus\].*", log)
         if error:
             raise RuntimeError(error.group())
@@ -222,7 +236,7 @@ if __name__ == "__main__":
         sys.exit(0)
     for phase in ("death", "claim", "verify"):
         boot(work, case + "-" + phase)
-        if case == "flatfile" and phase == "death" and (ROOT / "platform").read_text().strip() in ("paper", "spigot"):
+        if case == "flatfile" and phase == "death":
             shutil.copytree(work, ROOT / "mysql-migrated")
             shutil.copytree(work, ROOT / "seed")
             source, = (work / "plugins" / "GraveStonesPlus").rglob("Graves.yml")

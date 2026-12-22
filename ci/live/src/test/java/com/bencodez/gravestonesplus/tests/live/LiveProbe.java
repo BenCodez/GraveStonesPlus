@@ -38,6 +38,11 @@ public final class LiveProbe extends JavaPlugin implements Listener {
             getServer().getPluginManager().registerEvents(new LegacyWriter(this, plugin), this);
             return;
         }
+        if (java.util.Set.of("extra-regions", "extra-regions-check", "extra-quit", "extra-return", "extra-load", "extra-cargo",
+                "extra-collect", "extra-check", "extra-revoke").contains(scenario)) {
+            getServer().getPluginManager().registerEvents(new ReleaseChecks(this, plugin, scenario.substring(6)), this);
+            return;
+        }
         if (scenario.startsWith("extra-")) {
             getServer().getPluginManager().registerEvents(new ResilienceChecks(this, plugin, scenario.substring(6)), this);
             return;

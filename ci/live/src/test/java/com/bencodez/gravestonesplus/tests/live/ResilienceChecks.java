@@ -32,6 +32,7 @@ final class ResilienceChecks implements Listener {
         Player owner = Bukkit.getPlayerExact("PerkTester");
         probe.later(owner, 6, () -> {
             switch (phase) {
+                case "recheck" -> probe.checkPaid(owner);
                 case "warm" -> { empty(owner); owner.saveData(); probe.pass(); }
                 case "create" -> {
                     empty(owner);
@@ -47,14 +48,18 @@ final class ResilienceChecks implements Listener {
                     expect(owner, grave.claimAsync(owner), ClaimResult.COMPLETED, () -> upgraded(owner));
                 }
                 case "upgraded" -> upgraded(owner);
-                case "restart" -> {
+                case "restart", "damaged" -> {
                     empty(owner);
                     Grave grave = probe.checkRecord(owner);
+                    if (phase.equals("damaged")) {
+                        ReleaseChecks.reload(probe, plugin, owner, grave);
+                        return;
+                    }
                     benchmark(grave);
                     expect(owner, grave.claimAsync(owner), ClaimResult.COMPLETED, () -> probe.checkPaid(owner));
                 }
                 case "race", "race-restart" -> race(owner, Bukkit.getPlayerExact("HelperTester"));
-                case "interrupt", "hooks" -> {
+                case "interrupt", "charged", "hooks" -> {
                     empty(owner);
                     Grave grave = probe.checkRecord(owner);
                     owner.addAttachment(probe, "GraveStonesPlus.RemoteRecovery", true);

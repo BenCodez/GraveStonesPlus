@@ -35,6 +35,18 @@ final class IntegrationChecks {
         try {
             var helper = Bukkit.getPlayerExact("HelperTester");
             require(helper != null && !helper.isOp(), "combat opponent");
+            var marker = grave.getGravesConfig().getLocation().getBlock();
+            require(marker.getX() < 64 || marker.getX() > 70, "marker inside control region");
+            var outside = marker.getRelative(3, 0, 0);
+            outside.setType(Material.STONE);
+            var allowed = new org.bukkit.event.block.BlockBreakEvent(outside, helper);
+            Bukkit.getPluginManager().callEvent(allowed);
+            require(!allowed.isCancelled(), "ordinary break outside region denied");
+            var ordinary = marker.getWorld().getBlockAt(65, marker.getY(), 2);
+            ordinary.setType(Material.STONE);
+            var denied = new org.bukkit.event.block.BlockBreakEvent(ordinary, helper);
+            Bukkit.getPluginManager().callEvent(denied);
+            require(denied.isCancelled(), "WorldGuard cuboid block-break denial missing");
             var hit = new org.bukkit.event.block.BlockBreakEvent(grave.getGravesConfig().getLocation().getBlock(), helper);
             Bukkit.getPluginManager().callEvent(hit);
             require(hit.isCancelled() && plugin.isLiveGrave(grave), "marker protection alongside WorldGuard");

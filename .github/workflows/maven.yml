@@ -99,6 +99,12 @@ jobs:
           python3 ci/live/prepare.py ${{ matrix.server }} 1.21.11
       - name: Death, restart, cancelled claim, payout and second restart
         run: python3 ci/live/run.py flatfile
+      - name: Cross-region helper recovery and restart
+        if: matrix.server == 'folia'
+        run: python3 ci/live/release.py regions
+      - name: Disconnect, authorization, debit crash, complex items, chunk cycles and load
+        if: matrix.server != 'folia'
+        run: python3 ci/live/release.py boundaries
       - name: Real economy, protection and item integrations
         if: matrix.server == 'paper' && !cancelled()
         run: python3 ci/live/resilience.py hooks
@@ -135,6 +141,9 @@ jobs:
           mysql -uroot -proot migration < "$RUNNER_TEMP/graves.sql"
           test "$(mysql -uroot -proot -N migration -e 'SELECT COUNT(*) FROM gravestones_graves WHERE broken=0 AND exp=17 AND LENGTH(items_encoded)>8')" = 1
           python ci/live/run.py mysql-migrated
+      - name: Corrupt record isolation and failed reload recovery
+        if: matrix.server != 'folia' && !cancelled()
+        run: '"$RUNNER_TEMP/converter/bin/python" ci/live/release.py damaged'
       - name: Disconnect and reconnect MySQL during recovery
         if: matrix.server != 'folia' && !cancelled()
         run: |

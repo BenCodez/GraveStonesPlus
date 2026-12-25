@@ -23,6 +23,8 @@ final class ReleaseChecks implements Listener {
     private final LiveProbe probe;
     private final GraveStonesPlus plugin;
     private final String phase;
+    private java.util.function.Supplier<java.util.concurrent.CompletableFuture<ClaimResult>> leaving;
+    private java.util.concurrent.CompletableFuture<ClaimResult> departed;
     private final AtomicInteger joins = new AtomicInteger();
     private int rounds;
     private long baseline;
@@ -65,6 +67,15 @@ final class ReleaseChecks implements Listener {
                 }));
             }));
         }));
+    }
+
+    @EventHandler public void quit(org.bukkit.event.player.PlayerQuitEvent event) {
+        if (leaving == null || !event.getPlayer().getName().equals("HelperTester")) return;
+        var claim = leaving.get();
+        leaving = null;
+        // A claim refused at once would also be DENIED, without ever testing the disconnect.
+        if (claim.isDone()) probe.getLogger().severe("PROBE_FAILED expected pending reservation");
+        departed = claim;
     }
 
     @EventHandler public void join(PlayerJoinEvent event) {
@@ -145,15 +156,19 @@ final class ReleaseChecks implements Listener {
                 require(Boolean.TRUE.equals(allowed) && error == null, "helper grant");
                 empty(helper);
                 if (phase.equals("quit")) {
-                    var claim = grave.claimAsync(helper);
-                    require(!claim.isDone(), "expected pending reservation");
+                    // Paper finishes a kick on a later tick, so a claim started before the kick can
+                    // complete first. Start it from the quit event, while the player is leaving.
+                    leaving = () -> grave.claimAsync(helper);
                     helper.kickPlayer("release-test");
-                    claim.whenComplete((r, e) -> probe.ticks(owner, 5, () -> {
-                        require(!helper.isOnline() && r == ClaimResult.DENIED && e == null
-                                && probe.checkRecord(owner) == grave, "disconnect result " + r + " " + e);
-                        empty(owner);
-                        probe.pass();
-                    }));
+                    probe.ticks(owner, 20, () -> {
+                        require(departed != null, "claim never started during disconnect");
+                        departed.whenComplete((r, e) -> probe.ticks(owner, 5, () -> {
+                            require(!helper.isOnline() && r == ClaimResult.DENIED && e == null
+                                    && probe.checkRecord(owner) == grave, "disconnect result " + r + " " + e);
+                            empty(owner);
+                            probe.pass();
+                        }));
+                    });
                     return;
                 }
                 require(plugin.getBukkitScheduler().getFoliaLib().isFolia(), "expected Folia");

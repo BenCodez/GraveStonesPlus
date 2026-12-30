@@ -54,10 +54,14 @@ generate-structures=false
 """)
 
 
-def boot(directory, scenario, checkpoint=None):
+# These scenarios finish before a player could join.
+PLAYERLESS = {"extra-slimefun", "extra-records-stop"}
+
+
+def boot(directory, scenario, checkpoint=None, options=()):
     spigot = (ROOT / "platform").read_text().strip() == "spigot"
     # Use the same heap and native runner CPU count on both servers.
-    options = ["-Xms512M", "-Xmx2G"]
+    options = ["-Xms512M", "-Xmx2G", *options]
     command = ["java", *options, "-Dlive.scenario=" + scenario, "-jar", str(ROOT / "server.jar")]
     if spigot:
         command.append("--nojline")
@@ -101,7 +105,7 @@ def boot(directory, scenario, checkpoint=None):
                     raise RuntimeError("server stopped before completing " + scenario)
                 if "PROBE_FAILED" in line or "Could not pass event" in line or "Error occurred while enabling" in line:
                     raise RuntimeError(line)
-                if scenario != "extra-slimefun" and client is None and "Done (" in line and "For help" in line:
+                if scenario not in PLAYERLESS and client is None and "Done (" in line and "For help" in line:
                     client = pool.submit(play, ROOT, controls)
                     if scenario.startswith("extra-race") or scenario in (
                             "extra-hooks", "extra-quit", "extra-return", "extra-load", "extra-regions", "extra-regions-check"):
@@ -123,7 +127,7 @@ def boot(directory, scenario, checkpoint=None):
                     else:
                         interact = interact or controls.get(timeout=5)
                         interact(cue)
-                if (client or scenario == "extra-slimefun") and "[LiveProbe] PROBE_PASSED " + scenario in line:
+                if (client or scenario in PLAYERLESS) and "[LiveProbe] PROBE_PASSED " + scenario in line:
                     passed = True
                     break
             if not passed:

@@ -27,6 +27,8 @@ final class ReleaseChecks implements Listener {
     private java.util.concurrent.CompletableFuture<ClaimResult> departed;
     private final AtomicInteger joins = new AtomicInteger();
     private int rounds;
+    private volatile org.bukkit.block.Block watched;
+    private final AtomicInteger deflected = new AtomicInteger();
     private long baseline;
 
     private long heapSample() {
@@ -41,6 +43,11 @@ final class ReleaseChecks implements Listener {
         this.probe = probe;
         this.plugin = plugin;
         this.phase = phase;
+        // Stop on the first tick, while the stored graves are still being admitted.
+        if (phase.equals("records-stop")) plugin.getServer().getScheduler().runTask(probe, () -> {
+            probe.pass();
+            Bukkit.shutdown();
+        });
     }
 
     static void reload(LiveProbe probe, GraveStonesPlus plugin, Player owner, Grave grave) {
@@ -83,6 +90,8 @@ final class ReleaseChecks implements Listener {
         if (joins.incrementAndGet() != (pair ? 2 : 1)) return;
         Player owner = Bukkit.getPlayerExact("PerkTester");
         Player helper = Bukkit.getPlayerExact("HelperTester");
+        // The offline client does not fall, so it can stay in the air next to a raised marker.
+        if (phase.startsWith("water")) owner.setAllowFlight(true);
         probe.ticks(owner, 30, () -> {
             switch (phase) {
                 case "regions-check" -> {
@@ -134,6 +143,58 @@ final class ReleaseChecks implements Listener {
                     probe.ticks(owner, 45, () -> cycle(owner, grave, loc, 2, 3));
                 }
                 case "check" -> { verifyCargo(owner); probe.pass(); }
+                case "water", "profile" -> {
+                    empty(owner);
+                    if (phase.equals("water")) flood(owner);
+                    probe.ticks(owner, 5, () -> {
+                        equip(owner);
+                        if (phase.equals("water")) {
+                            require(owner.getLocation().getBlock().getType() == Material.WATER, "not under water");
+                            owner.setHealth(0);
+                        } else withoutProfiles(owner, () -> owner.setHealth(0));
+                    });
+                }
+                case "water-claim", "profile-claim", "records-claim" -> {
+                    empty(owner);
+                    Grave grave = probe.checkRecord(owner);
+                    Location marker = grave.getGravesConfig().getLocation().clone();
+                    require(owner.teleport(marker.clone().add(5, -1, 0)), "visit marker");
+                    probe.ticks(owner, 45, () -> marked(owner, grave, () ->
+                        grave.claimAsync(owner).whenComplete((r, e) -> probe.ticks(owner, 10, () -> {
+                            require(r == ClaimResult.COMPLETED && e == null, "recovery " + r + " " + e);
+                            require(marker.getBlock().getType() != Material.PLAYER_HEAD, "marker left behind");
+                            probe.checkPaid(owner);
+                        }))));
+                }
+                case "stopping" -> {
+                    empty(owner);
+                    var claim = probe.checkRecord(owner).claimAsync(owner);
+                    require(!claim.isDone(), "recovery finished before the shutdown");
+                    // Nothing scheduled for the next tick runs any more.
+                    probe.pass();
+                    Bukkit.shutdown();
+                }
+                case "stopping-claim", "stopping-check" -> probe.ticks(owner, 60, () -> {
+                    // Reserved but unpaid: held for an administrator and never paid automatically.
+                    // The release harness checks that the saved grave and its evidence are unchanged.
+                    require(plugin.getGraves(owner).isEmpty() && plugin.getBrokenGraves(owner).isEmpty(), "held grave is offered");
+                    empty(owner);
+                    probe.pass();
+                });
+                case "paying" -> {
+                    empty(owner);
+                    probe.checkRecord(owner).claimAsync(owner);
+                    stopWhenPaid(owner, 0);
+                }
+                case "paying-claim", "paying-check" -> probe.ticks(owner, 60, () -> {
+                    var history = plugin.getBrokenGraves(owner);
+                    probe.getLogger().info("Recovered graves after the payout: " + history.size());
+                    // Without a saved receipt the grave stays held instead, and is not listed at all.
+                    if (history.isEmpty()) probe.checkPaid(owner);
+                    else refused(owner, history.getFirst(), () -> probe.checkPaid(owner));
+                });
+                case "water-check", "profile-check", "records-check" ->
+                    probe.ticks(owner, 60, () -> settled(owner));
                 case "load" -> {
                     empty(helper);
                     probe.checkRecord(owner).claimAsync(owner).whenComplete((r, e) -> probe.ticks(owner, 4, () -> {
@@ -145,6 +206,98 @@ final class ReleaseChecks implements Listener {
                 default -> throw new AssertionError(phase);
             }
         });
+    }
+
+    private static void equip(Player owner) {
+        owner.getInventory().setItem(0, new ItemStack(Material.DIAMOND, 13));
+        owner.getInventory().setHelmet(new ItemStack(Material.IRON_HELMET));
+        owner.getInventory().setItemInOffHand(new ItemStack(Material.EMERALD, 3));
+    }
+
+    /** A walled pool, two blocks deep. The first free block above it is still inside the wall. */
+    private static void flood(Player owner) {
+        Location center = owner.getWorld().getSpawnLocation().clone().add(24.5, 0, 24.5);
+        center.setY(center.getWorld().getHighestBlockYAt(center) + 1);
+        for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) for (int y = 0; y < 4; y++) {
+            boolean wall = Math.abs(x) == 2 || Math.abs(z) == 2;
+            if (wall || y < 2) center.clone().add(x, y, z).getBlock().setType(wall ? Material.STONE : Material.WATER);
+        }
+        require(owner.teleport(center), "enter water");
+    }
+
+    /** The marker is present and, above the pool, survives water that flows against it. */
+    private void marked(Player owner, Grave grave, Runnable next) {
+        var block = grave.getGravesConfig().getLocation().getBlock();
+        require(block.getType() == Material.PLAYER_HEAD && grave.isValid(), "marker missing " + block.getType());
+        if (!phase.startsWith("water")) {
+            if (phase.startsWith("profile")) untextured(block);
+            next.run();
+            return;
+        }
+        require(block.getRelative(0, -1, 0).getType() == Material.WATER, "grave is not on the water");
+        watched = block;
+        deflected.set(0);
+        var source = block.getRelative(-1, 0, 0);
+        source.setType(Material.AIR);
+        source.setType(Material.WATER);
+        probe.ticks(owner, 20, () -> {
+            require(deflected.get() > 0, "water never reached the marker");
+            require(block.getType() == Material.PLAYER_HEAD && probe.checkRecord(owner) == grave, "water removed the marker");
+            next.run();
+        });
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR) public void flow(org.bukkit.event.block.BlockFromToEvent event) {
+        if (!event.getToBlock().equals(watched)) return;
+        if (event.isCancelled()) deflected.incrementAndGet();
+    }
+
+    /** Prove that this server cannot resolve a profile before relying on it. */
+    private void withoutProfiles(Player owner, Runnable next) {
+        UUID stranger = UUID.fromString("5f0c3f5e-0d5b-4c1e-9b57-3f6f0a4f7d11");
+        Bukkit.createPlayerProfile(stranger).update().whenComplete((profile, failure) -> probe.ticks(owner, 1, () -> {
+            require(failure != null || !profile.isComplete(), "the profile service answered");
+            probe.getLogger().info("PROFILE_UNAVAILABLE");
+            next.run();
+        }));
+    }
+
+    private static void untextured(org.bukkit.block.Block block) {
+        var profile = ((org.bukkit.block.Skull) block.getState()).getOwnerProfile();
+        require(profile == null || profile.getTextures().isEmpty(), "unexpected texture");
+    }
+
+    /** Saved state after the restart that follows a payout: removed, archived and not payable again. */
+    private void settled(Player owner) {
+        var history = plugin.getBrokenGraves(owner);
+        require(plugin.getGraves(owner).isEmpty() && history.size() == 1, "saved graves " + history.size());
+        Grave grave = history.getFirst();
+        var record = grave.getGravesConfig();
+        require(record.isDestroyed() && record.getDestroyedTime() > 0 && record.getExp() == 17
+                && record.getItems().size() == 3, "saved grave state");
+        plugin.getGraveClaimLedger().isArchived(GraveIdentity.of(record)).whenComplete((archived, problem) ->
+            probe.ticks(owner, 1, () -> {
+                require(Boolean.TRUE.equals(archived) && problem == null, "payout not archived");
+                refused(owner, grave, () -> probe.checkPaid(owner));
+            }));
+    }
+
+    private void refused(Player owner, Grave grave, Runnable next) {
+        grave.claimAsync(owner).whenComplete((r, e) -> probe.ticks(owner, 5, () -> {
+            require(e == null && (r == ClaimResult.DENIED || r == ClaimResult.HELD), "second recovery " + r + " " + e);
+            next.run();
+        }));
+    }
+
+    /** Stop in the first tick that shows the payout, while its receipt may still be on its way to disk. */
+    private void stopWhenPaid(Player owner, int tick) {
+        if (owner.getInventory().getItem(0) == null) {
+            require(tick < 100, "no payout");
+            probe.ticks(owner, 1, () -> stopWhenPaid(owner, tick + 1));
+            return;
+        }
+        probe.pass();
+        Bukkit.shutdown();
     }
 
     private void authorize(Player owner, Player helper) {
@@ -295,6 +448,11 @@ final class ReleaseChecks implements Listener {
             require(plugin.getGraves(player).size() == 1, "multiple active graves");
             empty(player);
             if (phase.equals("cargo")) { probe.pass(); return; }
+            if (phase.equals("water") || phase.equals("profile")) {
+                // The marker is placed on the location's own task after the grave is listed.
+                probe.ticks(player, 20, () -> marked(player, probe.checkRecord(player), probe::pass));
+                return;
+            }
             require(phase.equals("load"), "unexpected death");
             Grave grave = plugin.getGraves(player).getFirst();
             grave.claimAsync(player).whenComplete((r, e) -> probe.ticks(player, 6, () -> {

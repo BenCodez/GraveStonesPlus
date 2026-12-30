@@ -300,10 +300,10 @@ After the restart, operators with `GraveStonesPlus.ResolveHeld` can use:
 - `/gsp held <id> paid` if the player did receive them. The grave moves to the history
   and cannot be recovered again
 
-Check the player's inventory first. Releasing a grave that was already paid duplicates
-its items and XP. A grave that is past its time limit expires as soon as it is released.
-Each decision is written to the server log. A recovery that is interrupted while the
-server keeps running can be resolved after the next restart.
+The ids change with every restart. Check the player's inventory first. Releasing a grave
+that was already paid duplicates its items and XP. A grave that is past its time limit
+expires as soon as it is released. Each decision is written to the server log. A recovery
+that is interrupted while the server keeps running can be resolved after the next restart.
 
 ### PlaceholderAPI
 

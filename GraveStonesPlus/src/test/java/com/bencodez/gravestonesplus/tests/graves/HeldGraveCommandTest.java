@@ -125,6 +125,18 @@ class HeldGraveCommandTest {
         }
     }
 
+    @ParameterizedTest @ValueSource(strings = {"release", "paid"})
+    void anIdFromAnEarlierRunCannotDecideALaterRecovery(String decision) throws Exception {
+        String old;
+        try (var server = new Restarted("RESERVED:")) { old = server.id(); }
+        // The player, contents and reservation can be identical when a released grave is interrupted again.
+        try (var server = new Restarted("RESERVED:")) {
+            assertNotEquals(old, server.id());
+            assertTrue(server.run("held", old, decision).getFirst().startsWith("No held grave"));
+            assertEquals(server.reservation, server.disk.values.get(server.h.identity()));
+        }
+    }
+
     @Test void onlyTheFirstOfTwoDecisionsCounts() throws Exception {
         try (var server = new Restarted("RESERVED:")) {
             var held = server.restoration.held().getFirst();

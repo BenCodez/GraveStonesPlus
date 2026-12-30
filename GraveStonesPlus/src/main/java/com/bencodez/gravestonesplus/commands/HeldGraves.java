@@ -1,11 +1,7 @@
 package com.bencodez.gravestonesplus.commands;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.function.Consumer;
 import org.bukkit.Location;
@@ -24,20 +20,11 @@ public final class HeldGraves {
     private static final int LISTED = 10;
     private HeldGraves() { }
 
-    /** Bound to the exact reservation, so an old id can never resolve a later one. */
-    public static String id(GraveRestoration.Held held) {
-        try {
-            byte[] hash = MessageDigest.getInstance("SHA-256")
-                    .digest((held.identity() + "\n" + held.reservation()).getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash, 0, 5);
-        } catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
-    }
-
     static void execute(GraveStonesPlus plugin, CommandSender sender, String[] args, Consumer<Runnable> dispatch) {
         GraveRestoration restoration = plugin.getGraveRestoration();
         List<GraveRestoration.Held> held = restoration == null ? List.of() : restoration.held();
         if (args.length < 2) { list(sender, held); return; }
-        GraveRestoration.Held match = held.stream().filter(entry -> id(entry).equalsIgnoreCase(args[1])).findFirst().orElse(null);
+        GraveRestoration.Held match = held.stream().filter(entry -> entry.id().equalsIgnoreCase(args[1])).findFirst().orElse(null);
         if (match == null) { sender.sendMessage("No held grave has this id. Use /gsp held to list them."); return; }
         if (args.length < 3) { describe(sender, match); return; }
         boolean paid = args[2].equalsIgnoreCase("paid");
@@ -60,7 +47,7 @@ public final class HeldGraves {
         }
         sender.sendMessage("Held graves: " + held.size());
         held.stream().sorted(Comparator.comparingLong((GraveRestoration.Held entry) -> entry.grave().getTime()).reversed())
-                .limit(LISTED).forEach(entry -> sender.sendMessage(id(entry) + " | " + summary(entry.grave())));
+                .limit(LISTED).forEach(entry -> sender.sendMessage(entry.id() + " | " + summary(entry.grave())));
         sender.sendMessage("Use /gsp held <id> to see the contents and decide.");
     }
 
@@ -80,7 +67,7 @@ public final class HeldGraves {
                 items.append(items.isEmpty() ? "" : ", ").append(item.getAmount()).append(' ').append(item.getType()));
         sender.sendMessage("Items: " + (items.isEmpty() ? "none" : items));
         sender.sendMessage("Check first whether the player already received these items or XP.");
-        sender.sendMessage("Not received: /gsp held " + id(held) + " release");
-        sender.sendMessage("Received: /gsp held " + id(held) + " paid");
+        sender.sendMessage("Not received: /gsp held " + held.id() + " release");
+        sender.sendMessage("Received: /gsp held " + held.id() + " paid");
     }
 }

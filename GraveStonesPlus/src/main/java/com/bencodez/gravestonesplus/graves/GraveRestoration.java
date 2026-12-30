@@ -159,7 +159,9 @@ public final class GraveRestoration {
                 && !grave.isRemove() && !grave.getGravesConfig().isDestroyed();
     }
     /** One stored grave that stays withheld because an earlier server run reserved its payout. */
-    public record Held(String identity, GravesConfig grave, String reservation) { }
+    public record Held(String id, String identity, GravesConfig grave, String reservation) { }
+    /** The same grave can be held again with equal evidence, so ids end with this server run. */
+    private final UUID heldRun = UUID.randomUUID();
     public synchronized List<Held> held() {
         if (retired || !recordsLoaded) return List.of();
         List<Held> result = new ArrayList<>();
@@ -167,9 +169,13 @@ public final class GraveRestoration {
             GravesConfig record = pending.get(identity);
             if (record == null || record.isDestroyed()) continue;
             String reservation = plugin.getGraveClaimLedger().interrupted(identity);
-            if (reservation != null) result.add(new Held(identity, record, reservation));
+            if (reservation != null) result.add(new Held(heldId(identity), identity, record, reservation));
         }
         return result;
+    }
+    private String heldId(String identity) {
+        return UUID.nameUUIDFromBytes((heldRun + identity).getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                .toString().replace("-", "").substring(0, 10);
     }
     /** False when the reservation changed since it was listed or could not be saved. */
     public CompletableFuture<Boolean> resolveHeld(Held held, boolean paid) {

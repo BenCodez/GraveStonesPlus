@@ -39,7 +39,8 @@ public final class LiveProbe extends JavaPlugin implements Listener {
             return;
         }
         if (java.util.Set.of("extra-regions", "extra-regions-check", "extra-quit", "extra-return", "extra-load", "extra-cargo",
-                "extra-collect", "extra-check", "extra-revoke").contains(scenario)) {
+                "extra-collect", "extra-check", "extra-revoke").contains(scenario)
+                || scenario.matches("extra-(water|profile|records|stopping|paying)(-(claim|check|stop))?")) {
             getServer().getPluginManager().registerEvents(new ReleaseChecks(this, plugin, scenario.substring(6)), this);
             return;
         }

@@ -105,6 +105,9 @@ jobs:
       - name: Disconnect, authorization, debit crash, complex items, chunk cycles and load
         if: matrix.server != 'folia'
         run: python3 ci/live/release.py boundaries
+      - name: Water grave, unavailable profiles, legacy record and shutdown during recovery
+        if: matrix.server != 'folia' && !cancelled()
+        run: python3 ci/live/release.py recovery
       - name: Real economy, protection and item integrations
         if: matrix.server == 'paper' && !cancelled()
         run: python3 ci/live/resilience.py hooks

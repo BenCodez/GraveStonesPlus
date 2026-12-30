@@ -17,13 +17,15 @@ import com.bencodez.gravestonesplus.storage.GravesConfig;
  */
 public final class HeldGraves {
     public static final String PERMISSION = "GraveStonesPlus.ResolveHeld";
-    private static final int LISTED = 10;
+    private static final int PAGE_SIZE = 10;
     private HeldGraves() { }
 
     static void execute(GraveStonesPlus plugin, CommandSender sender, String[] args, Consumer<Runnable> dispatch) {
         GraveRestoration restoration = plugin.getGraveRestoration();
         List<GraveRestoration.Held> held = restoration == null ? List.of() : restoration.held();
-        if (args.length < 2) { list(sender, held); return; }
+        if (args.length < 2) { list(sender, held, "1"); return; }
+        // Ids are hexadecimal, so this word is never an id.
+        if (args[1].equalsIgnoreCase("page")) { list(sender, held, args.length < 3 ? "1" : args[2]); return; }
         GraveRestoration.Held match = held.stream().filter(entry -> entry.id().equalsIgnoreCase(args[1])).findFirst().orElse(null);
         if (match == null) { sender.sendMessage("No held grave has this id. Use /gsp held to list them."); return; }
         if (args.length < 3) { describe(sender, match); return; }
@@ -39,14 +41,23 @@ public final class HeldGraves {
         });
     }
 
-    private static void list(CommandSender sender, List<GraveRestoration.Held> held) {
+    private static void list(CommandSender sender, List<GraveRestoration.Held> held, String requested) {
         if (held.isEmpty()) {
             sender.sendMessage("No graves are held from before the last restart.");
             return;
         }
-        sender.sendMessage("Held graves: " + held.size());
-        held.stream().sorted(Comparator.comparingLong((GraveRestoration.Held entry) -> entry.grave().getTime()).reversed())
-                .limit(LISTED).forEach(entry -> sender.sendMessage(entry.id() + " | " + summary(entry.grave())));
+        int pages = (held.size() - 1) / PAGE_SIZE + 1, page;
+        try { page = Integer.parseInt(requested); } catch (NumberFormatException invalid) { page = 0; }
+        if (page < 1 || page > pages) {
+            sender.sendMessage("Choose a page from 1 to " + pages + ".");
+            return;
+        }
+        sender.sendMessage("Held graves: " + held.size() + " | Page " + page + "/" + pages);
+        held.stream().sorted(Comparator.comparingLong((GraveRestoration.Held entry) -> entry.grave().getTime()).reversed()
+                        .thenComparing(GraveRestoration.Held::id))
+                .skip((page - 1L) * PAGE_SIZE).limit(PAGE_SIZE)
+                .forEach(entry -> sender.sendMessage(entry.id() + " | " + summary(entry.grave())));
+        if (page < pages) sender.sendMessage("Older graves: /gsp held page " + (page + 1));
         sender.sendMessage("Use /gsp held <id> to see the contents and decide.");
     }
 

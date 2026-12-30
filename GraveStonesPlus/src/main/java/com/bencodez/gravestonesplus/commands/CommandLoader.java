@@ -116,7 +116,8 @@ public class CommandLoader {
             });
         }
         TabCompleteHandler.getInstance().addTabCompleteOption("(HeldGrave)", "id");
-        for (String[] syntax : List.of(new String[]{"Held"}, new String[]{"Held", "(HeldGrave)"},
+        for (String[] syntax : List.of(new String[]{"Held"}, new String[]{"Held", "Page", "(Number)"},
+                new String[]{"Held", "(HeldGrave)"},
                 new String[]{"Held", "(HeldGrave)", "Release"}, new String[]{"Held", "(HeldGrave)", "Paid"})) {
             plugin.getCommands().add(new CommandHandler(plugin, syntax, HeldGraves.PERMISSION,
                     "List graves held after an interrupted recovery, or resolve one") {

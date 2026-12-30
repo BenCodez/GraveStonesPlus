@@ -293,7 +293,8 @@ recover it and it is not paid automatically.
 
 After the restart, operators with `GraveStonesPlus.ResolveHeld` can use:
 
-- `/gsp held` to list the ten newest held graves with an id
+- `/gsp held` to list the ten newest held graves with an id, and `/gsp held page <number>`
+  for older ones
 - `/gsp held <id>` to see the items, XP and who started the recovery
 - `/gsp held <id> release` if the player did **not** receive the items. The grave can be
   recovered again within a few seconds

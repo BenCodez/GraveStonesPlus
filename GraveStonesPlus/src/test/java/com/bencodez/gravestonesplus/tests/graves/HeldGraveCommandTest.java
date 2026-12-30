@@ -10,6 +10,7 @@ import com.bencodez.advancedcore.api.command.CommandHandler;
 import com.bencodez.gravestonesplus.commands.CommandLoader;
 import com.bencodez.gravestonesplus.commands.HeldGraves;
 import com.bencodez.gravestonesplus.graves.*;
+import com.bencodez.gravestonesplus.storage.GravesConfig;
 import com.bencodez.gravestonesplus.storage.GraveStorageManager;
 import org.bukkit.command.ConsoleCommandSender;
 import org.junit.jupiter.api.Test;
@@ -31,9 +32,15 @@ class HeldGraveCommandTest {
         final GraveClaimLedger ledger;
         final GraveRestoration restoration;
 
-        Restarted(String status) throws Exception {
+        Restarted(String status) throws Exception { this(status, 1); }
+        Restarted(String status, int graves) throws Exception {
             reservation = status + h.owner.getUniqueId() + ":evidence";
-            disk.values = Map.of(h.identity(), reservation);
+            var records = new ArrayList<>(List.of(h.grave.getGravesConfig()));
+            for (int older = 1; older < graves; older++) records.add(new GravesConfig(h.owner.getUniqueId(), "Owner",
+                    new org.bukkit.Location(h.world, 1 + older, 64, 1), new HashMap<>(), 0, "test",
+                    h.grave.getGravesConfig().getTime() - older * 1000L, false, 0, null, null, "PLAYER_HEAD"));
+            disk.values = new HashMap<>();
+            for (var record : records) disk.values.put(GraveIdentity.of(record), reservation);
             ledger = new GraveClaimLedger(new DurableFeatureState(h.io, disk, 16), directory.resolve("archive"));
             assertTrue(FeaturePersistenceTest.await(ledger.loaded()));
             h.active.clear();
@@ -50,7 +57,7 @@ class HeldGraveCommandTest {
             when(h.plugin.getMarkerCleanup()).thenReturn(cleanup);
             doAnswer(call -> { h.active.add(call.getArgument(0)); return null; }).when(h.plugin).restoreActiveRecord(any());
             var backend = mock(GraveStorageManager.class);
-            when(backend.loadGraves()).thenReturn(List.of(h.grave.getGravesConfig()));
+            when(backend.loadGraves()).thenReturn(List.copyOf(records));
             when(backend.loadBrokenGraves()).thenReturn(List.of());
             restoration = new GraveRestoration(h.plugin, backend);
             when(h.plugin.getGraveRestoration()).thenReturn(restoration);
@@ -70,7 +77,8 @@ class HeldGraveCommandTest {
         }
         List<String> run(String... args) throws Exception {
             replies.clear();
-            handlers.stream().filter(command -> command.getArgs()[0].equals("Held") && command.getArgs().length == args.length)
+            handlers.stream().filter(command -> command.getArgs()[0].equals("Held") && command.getArgs().length == args.length
+                            && (args.length < 3 || command.getArgs()[1].equalsIgnoreCase("Page") == args[1].equalsIgnoreCase("page")))
                     .findFirst().orElseThrow().execute(console, args);
             settle();
             return List.copyOf(replies);
@@ -158,6 +166,28 @@ class HeldGraveCommandTest {
         }
         try (var server = new Restarted("QUEUED_LIMIT:")) {
             assertEquals(List.of("No graves are held from before the last restart."), server.run("held"));
+        }
+    }
+
+    @Test void everyHeldGraveIsListedOnOnePageAndCanBeDecidedAlone() throws Exception {
+        try (var server = new Restarted("RESERVED:", 12)) {
+            var first = server.run("held");
+            assertEquals("Held graves: 12 | Page 1/2", first.getFirst());
+            assertTrue(first.contains("Older graves: /gsp held page 2"));
+            assertEquals(first, server.run("held", "page", "1"));
+            var second = server.run("held", "PAGE", "2");
+            assertEquals("Held graves: 12 | Page 2/2", second.getFirst());
+            assertFalse(second.stream().anyMatch(line -> line.startsWith("Older graves")));
+            var ids = new ArrayList<String>();
+            for (var page : List.of(first, second)) page.stream().filter(line -> line.contains(" | Owner | "))
+                    .map(line -> line.split(" ")[0]).forEach(ids::add);
+            assertEquals(12, new HashSet<>(ids).size());
+            assertEquals(12, ids.size());
+            for (String invalid : List.of("0", "3", "-1", "x", "99999999999"))
+                assertEquals(List.of("Choose a page from 1 to 2."), server.run("held", "page", invalid));
+            assertTrue(server.run("held", ids.getLast(), "release").getFirst().startsWith("Released."));
+            assertEquals(11, server.disk.values.size());
+            assertEquals(1, server.h.active.size());
         }
     }
 

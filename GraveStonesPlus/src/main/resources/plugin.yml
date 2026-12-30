@@ -33,6 +33,10 @@ permissions:
     description: Read grave storage, marker and ledger status
     default: op
 
+  GraveStonesPlus.ResolveHeld:
+    description: Release or close graves held after an interrupted recovery
+    default: op
+
   GraveStonesPlus.RemoteRecovery:
     description: Explicitly pay to recover your newest grave remotely
     default: false

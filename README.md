@@ -284,6 +284,27 @@ records, newest first. This uses the existing broken-grave retention period.
 Optional `Format.Menu` strings in Config.yml control Location, Died, Removed,
 Teleport, Preview, Restore, Remove and Navigate. Keep trailing spaces in labels
 that precede a time or location.
+
+### Held graves
+
+If the server stops or crashes during a recovery, the plugin cannot know whether the
+player received the items. The grave is then held: it stays saved, but nobody can
+recover it and it is not paid automatically.
+
+After the restart, operators with `GraveStonesPlus.ResolveHeld` can use:
+
+- `/gsp held` to list the ten newest held graves with an id
+- `/gsp held <id>` to see the items, XP and who started the recovery
+- `/gsp held <id> release` if the player did **not** receive the items. The grave can be
+  recovered again within a few seconds
+- `/gsp held <id> paid` if the player did receive them. The grave moves to the history
+  and cannot be recovered again
+
+Check the player's inventory first. Releasing a grave that was already paid duplicates
+its items and XP. A grave that is past its time limit expires as soon as it is released.
+Each decision is written to the server log. A recovery that is interrupted while the
+server keeps running can be resolved after the next restart.
+
 ### PlaceholderAPI
 
 With PlaceholderAPI installed, online players get a snapshot every two seconds.

@@ -31,8 +31,7 @@ public final class HeldGraves {
         if (!paid && !args[2].equalsIgnoreCase("release")) { describe(sender, match); return; }
         restoration.resolveHeld(match, paid).whenComplete((saved, failure) -> {
             boolean done = failure == null && Boolean.TRUE.equals(saved);
-            if (done) plugin.getLogger().info("Held grave " + match.identity() + (paid ? " marked as paid" : " released")
-                    + " by " + sender.getName());
+            if (done) plugin.getLogger().info("Held grave " + match.id() + (paid ? " marked as paid" : " released"));
             dispatch.accept(() -> sender.sendMessage(!done
                     ? "The decision was not saved. The grave stays held. Use /gsp held to check it."
                     : paid ? "Marked as paid. The grave moves to the history and cannot be recovered again."

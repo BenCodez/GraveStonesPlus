@@ -13,6 +13,8 @@ mvn -B -f GraveStonesPlus/pom.xml package
 
 Confirm current CI and POM settings. Verify the fresh shaded JAR, actual test discovery, and `git diff --check`. Do not run deployment or developer-copy profiles for routine validation.
 
+Shade takes only the AdvancedCore JAR, which already contains SimpleAPI and every library. Do not add those dependencies again: that bundles them twice. The POM filter leaves out libraries that GraveStonesPlus never calls. `PackagedArtifactTest` checks the finished JAR for its size, duplicate libraries, missing classes and script parsing. If it reports a removed class that is now needed, take that class out of the filter.
+
 ## Test package organization
 
 Put Java test classes and reusable test helpers under `com.bencodez.gravestonesplus.tests`, using subpackages for related areas. Match the directories below `src/test/java` to the declared package. Keep new and moved tests in this namespace and update imports, resource lookups, reflection references, and build selectors when relocating them.

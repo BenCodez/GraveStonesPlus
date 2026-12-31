@@ -333,12 +333,22 @@ final class FeatureChecks implements Listener {
         grave.checkTimeLimit("invalid");
         require(deadline > System.currentTimeMillis() && grave.getExpiryDeadline() == deadline, "timer replacement");
         placeholders(p, grave, 10, () -> {
+            // A slow disk can still be saving the removal when an administrator recreates the grave.
+            var disk = new java.util.concurrent.CountDownLatch(head ? 0 : 1);
+            plugin.getFeatureIO().submit(() -> {
+                try { return disk.await(30, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException stopped) { throw new IllegalStateException(stopped); }
+            });
             grave.removeGrave(GraveRemoveReason.ADMIN_REMOVED);
             probe.later(p, 2, () -> {
                 require(!plugin.isLiveGrave(grave) && plugin.getBrokenGraves(p).contains(grave), "manual removal");
                 var permissions = p.addAttachment(probe);
                 permissions.setPermission("GraveStonesPlus.AllBrokenGraves", true);
-                expect(p, plugin.recreateBrokenGrave(grave, p, true), true, "historical-recreation", () -> {
+                var recreation = plugin.recreateBrokenGrave(grave, p, true);
+                boolean early = !head && recreation.isDone();
+                disk.countDown();
+                expect(p, recreation, true, "historical-recreation", () -> {
+                    require(!early, "recreation did not wait for the saved removal");
                     require(plugin.isLiveGrave(grave) && grave.isValid(), "recreation not published");
                     grave.checkTimeLimit("1s");
                     probe.later(p, 2, () -> {

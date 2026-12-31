@@ -31,6 +31,8 @@ class CodecRestoreInterleavingTest {
             var plugin=mock(GraveStonesPlus.class,RETURNS_DEEP_STUBS);var storage=new GraveStorageManager(plugin);field(storage,"backend",new FlatFileGraveStorageBackend(locations));field(plugin,"storageManager",storage);
             var existing=new Grave(plugin,a);var target=spy(new Grave(plugin,b));target.setLastClick(98L);var marker=new java.util.concurrent.atomic.AtomicInteger();doAnswer(call->{marker.incrementAndGet();return null;}).when(target).createGrave();
             var active=new ArrayList<Grave>();if(mode.startsWith("live"))active.add(existing);var broken=new ArrayList<>(List.of(target));field(plugin,"graves",active);field(plugin,"brokenGraves",broken);
+            // No write is pending, so the stored active copy is a real duplicate.
+            doReturn(java.util.concurrent.CompletableFuture.completedFuture(null)).when(plugin.getFeatureIO()).barrier();
             doCallRealMethod().when(plugin).recreateBrokenGrave(target,null,true);
             assertFalse(plugin.recreateBrokenGrave(target,null,true).join());
             verify(target,never()).recreateAsync(any(),anyBoolean());

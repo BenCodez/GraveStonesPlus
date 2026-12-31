@@ -13,6 +13,7 @@ import com.bencodez.gravestonesplus.graves.*;
 import com.bencodez.gravestonesplus.storage.*;
 import org.bukkit.Location;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.configuration.serialization.ConfigurationSerialization;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -34,6 +35,8 @@ class RecreationDuringRemovalSaveTest {
         volatile boolean failing;
 
         SlowDisk() throws Exception {
+            // The plugin registers this at startup. Other tests unregister it, in an order that varies.
+            ConfigurationSerialization.registerClass(GravesConfig.class);
             var record = new GravesConfig(h.owner.getUniqueId(), "Owner", new Location(h.world, 1, 64, 1), new HashMap<>(), 17,
                     "test", System.currentTimeMillis(), false, 0, null, null, "PLAYER_HEAD");
             grave = new Grave(h.plugin, record);

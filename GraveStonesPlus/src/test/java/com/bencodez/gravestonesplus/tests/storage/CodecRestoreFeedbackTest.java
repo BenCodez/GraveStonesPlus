@@ -32,6 +32,8 @@ class CodecRestoreFeedbackTest {
             when(plugin.isEnabled()).thenReturn(true);
             var scheduler=plugin.getBukkitScheduler();
             doAnswer(call->{((Runnable)call.getArgument(1)).run();return null;}).when(scheduler).runTask(eq(plugin),any(Runnable.class),eq(actor));
+            // No write is pending, so the stored active copy is a real duplicate.
+            doReturn(java.util.concurrent.CompletableFuture.completedFuture(null)).when(plugin.getFeatureIO()).barrier();
             doCallRealMethod().when(plugin).recreateBrokenGrave(grave,actor);
             doCallRealMethod().when(plugin).recreateBrokenGrave(grave,actor,true);
             doAnswer(call->{grave.createGrave();b.setDestroyed(false);return java.util.concurrent.CompletableFuture.completedFuture(true);})

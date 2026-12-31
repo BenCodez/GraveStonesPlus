@@ -203,10 +203,16 @@ public class GraveStonesPlus extends AdvancedCorePlugin {
 		}
 
         if (storageManager.isMySQL()) return grave.recreateAsync(actor, createMarker);
-        if (grave.getGravesConfig().hasUnreadableItems() || containsByKey(graves, grave)
-                || storageManager.conflictsWithActive(grave.getGravesConfig()))
+        if (grave.getGravesConfig().hasUnreadableItems() || containsByKey(graves, grave))
             return java.util.concurrent.CompletableFuture.completedFuture(false);
-        var completion = grave.recreateAsync(actor, createMarker).thenCompose(restored -> {
+        // The stored active copy may only be this grave's own removal that a slow disk has not saved yet.
+        // Decide after the pending writes. A real duplicate, or a removal that failed to save, still blocks.
+        var unique = !storageManager.conflictsWithActive(grave.getGravesConfig())
+                ? java.util.concurrent.CompletableFuture.completedFuture(true)
+                : getFeatureIO().barrier().handle((saved, unavailable) -> unavailable == null
+                        && !containsByKey(graves, grave) && !storageManager.conflictsWithActive(grave.getGravesConfig()));
+        var completion = unique.thenCompose(allowed -> allowed ? grave.recreateAsync(actor, createMarker)
+                : java.util.concurrent.CompletableFuture.completedFuture(false)).thenCompose(restored -> {
         if (!restored) return java.util.concurrent.CompletableFuture.completedFuture(false);
 		if (!containsByKey(graves, grave)) {
 			graves.add(grave);

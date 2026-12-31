@@ -115,6 +115,22 @@ public class CommandLoader {
                 }
             });
         }
+        TabCompleteHandler.getInstance().addTabCompleteOption("(HeldGrave)", "id");
+        for (String[] syntax : List.of(new String[]{"Held"}, new String[]{"Held", "Page", "(Number)"},
+                new String[]{"Held", "(HeldGrave)"},
+                new String[]{"Held", "(HeldGrave)", "Release"}, new String[]{"Held", "(HeldGrave)", "Paid"})) {
+            plugin.getCommands().add(new CommandHandler(plugin, syntax, HeldGraves.PERMISSION,
+                    "List graves held after an interrupted recovery, or resolve one") {
+                @Override public void execute(CommandSender sender, String[] args) {
+                    java.util.function.Consumer<Runnable> dispatch = sender instanceof Player player
+                            ? ownerDispatch(player, HeldGraves.PERMISSION)
+                            : work -> plugin.getBukkitScheduler().runTask(plugin, () -> {
+                                if (plugin.isEnabled() && sender.hasPermission(HeldGraves.PERMISSION)) work.run();
+                            });
+                    dispatch.accept(() -> HeldGraves.execute(plugin, sender, args, dispatch));
+                }
+            });
+        }
         plugin.getCommands().add(new CommandHandler(plugin, new String[]{"History", "(GraveHelper)"},
                 "GraveStonesPlus.AllBrokenGraves.Player", "Browse recent grave history by player", false) {
             @Override public void execute(CommandSender sender, String[] args) {

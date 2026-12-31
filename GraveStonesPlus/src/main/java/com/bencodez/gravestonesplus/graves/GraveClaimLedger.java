@@ -11,13 +11,22 @@ public final class GraveClaimLedger {
     private volatile boolean archiveReady;
     private final Map<String, String> recentPaid = new LinkedHashMap<>();
     private final Set<String> pending = new HashSet<>();
+    /** Reservations found on disk at startup. No payout of this run can still own them. */
+    private final Map<String, String> interrupted = new HashMap<>();
     public GraveClaimLedger(DurableFeatureState state) { this(state, null); }
     /** Archive completed identities separately, retaining bounded active state and lookup cache. */
     public GraveClaimLedger(DurableFeatureState state, java.nio.file.Path archive) {
         this.state = state; this.archive = archive == null ? null : archive.toAbsolutePath().normalize();
+        // Nothing can be reserved before the state is loaded.
+        CompletableFuture<Boolean> read = state.loaded().thenApply(ready -> {
+            if (ready) synchronized (this) {
+                state.snapshot().forEach((grave, value) -> { if (recipient(value) != null) interrupted.put(grave, value); });
+            }
+            return ready;
+        });
         if (archive == null) {
-            archiveReady = true; loaded = state.loaded();
-        } else loaded = state.loaded().thenCompose(ready -> {
+            archiveReady = true; loaded = read;
+        } else loaded = read.thenCompose(ready -> {
             if (!ready) return CompletableFuture.completedFuture(false);
             return state.update(next -> {
                 for (var entry : new ArrayList<>(next.entrySet())) if (entry.getValue().startsWith("PAID:")) {
@@ -243,18 +252,52 @@ public final class GraveClaimLedger {
             String existing = next.get(grave);
             if (existing == null || !(existing.equals("RESERVED:" + recipient)
                     || existing.startsWith("RESERVED:" + recipient + ":") || existing.equals("PAID:" + recipient))) return false;
-            String paid = "PAID:" + recipient;
-            if (archive == null) next.put(grave, paid);
-            else {
-                archivePaid(grave, paid);
-                // Fence queued payouts before removing the durable reservation from the snapshot.
-                rememberPaid(grave, paid);
-                next.remove(grave);
-            }
+            settle(next, grave, "PAID:" + recipient);
             return true;
         }).thenApply(saved -> {
             if (saved) synchronized (this) { pending.remove(grave); rememberPaid(grave, "PAID:" + recipient); } return saved;
         });
+    }
+    private void settle(Map<String, String> next, String grave, String paid) {
+        if (archive == null) next.put(grave, paid);
+        else {
+            archivePaid(grave, paid);
+            // Fence queued payouts before removing the durable reservation from the snapshot.
+            rememberPaid(grave, paid);
+            next.remove(grave);
+        }
+    }
+    /** The unresolved reservation an earlier server run left behind for this grave, or null. */
+    public synchronized String interrupted(String grave) {
+        String value = interrupted.get(grave);
+        return value != null && isReady() && value.equals(state.snapshot().get(grave)) ? value : null;
+    }
+    /**
+     * An administrator's decision about such a reservation. Paid keeps the replay guard.
+     * Otherwise the reservation is dropped and the grave can be claimed again.
+     */
+    public CompletableFuture<Boolean> resolveInterrupted(String grave, String reservation, boolean paid) {
+        if (reservation == null || !reservation.equals(interrupted(grave))) return CompletableFuture.completedFuture(false);
+        String receipt = "PAID:" + recipient(reservation);
+        return state.update(next -> {
+            // Decisions are serialized here. The first one wins.
+            if (!reservation.equals(interrupted(grave)) || !paid && archived(grave)) return false;
+            if (paid) settle(next, grave, receipt);
+            else next.remove(grave);
+            return true;
+        }).thenApply(saved -> {
+            if (saved) synchronized (this) {
+                interrupted.remove(grave);
+                if (paid) rememberPaid(grave, receipt);
+            }
+            return saved;
+        });
+    }
+    /** The recipient of a reservation, or null for any other state. */
+    public static String recipient(String reservation) {
+        if (reservation == null || !reservation.startsWith("RESERVED:")) return null;
+        String recipient = reservation.split(":", 3)[1];
+        return recipient.matches("[a-f0-9-]{36}") ? recipient : null;
     }
     public synchronized String status(String grave) { return recentPaid.containsKey(grave) ? recentPaid.get(grave) : state.snapshot().get(grave); }
     private synchronized void rememberPaid(String grave, String value) {

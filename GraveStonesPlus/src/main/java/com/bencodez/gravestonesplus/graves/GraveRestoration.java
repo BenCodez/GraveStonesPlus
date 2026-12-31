@@ -38,6 +38,8 @@ public final class GraveRestoration {
     private volatile boolean retired;
     private volatile boolean recordsLoaded;
     private int cursor;
+    /** Decided graves which the next pass examines first, even if a running pass already skipped them. */
+    private final Set<String> decided = new LinkedHashSet<>();
     private com.bencodez.simpleapi.folialib.wrapper.task.WrappedTask timer;
     public GraveRestoration(GraveStonesPlus plugin, GraveStorageManager storage) { this.plugin = plugin; this.storage = storage; }
     // Unpublished creation reservations share logical capacity but never enter marker restoration.
@@ -181,7 +183,10 @@ public final class GraveRestoration {
     public CompletableFuture<Boolean> resolveHeld(Held held, boolean paid) {
         return plugin.getGraveClaimLedger().resolveInterrupted(held.identity(), held.reservation(), paid).thenApply(saved -> {
             // The ordinary pass publishes the grave, or moves a paid one to the history.
-            if (saved) retry();
+            if (saved) {
+                synchronized (this) { decided.add(held.identity()); }
+                retry();
+            }
             return saved;
         });
     }
@@ -308,13 +313,22 @@ public final class GraveRestoration {
     }
     private synchronized void cycle() {
         List<String> all = new ArrayList<>(pending.keySet());
-        if (retired || all.isEmpty()) { running.set(false); return; }
-        List<String> batch = new ArrayList<>();
-        for (int i = 0; i < Math.min(MAX_BATCH, all.size()); i++) batch.add(all.get((cursor + i) % all.size()));
-        cursor = (cursor + batch.size()) % all.size(); process(batch.iterator());
+        if (retired || all.isEmpty()) { decided.clear(); running.set(false); return; }
+        Set<String> batch = new LinkedHashSet<>(decided);
+        decided.clear();
+        int ordinary = Math.min(MAX_BATCH, all.size());
+        for (int i = 0; i < ordinary; i++) batch.add(all.get((cursor + i) % all.size()));
+        cursor = (cursor + ordinary) % all.size(); process(batch.iterator());
+    }
+    /** A decision saved during this pass could not start its own, so it must not wait for the timer. */
+    private void finishPass() {
+        running.set(false);
+        boolean waiting;
+        synchronized (this) { waiting = !decided.isEmpty(); }
+        if (waiting) retry();
     }
     private void process(Iterator<String> batch) {
-        if (retired || !plugin.isEnabled() || !batch.hasNext()) { running.set(false); return; }
+        if (retired || !plugin.isEnabled() || !batch.hasNext()) { finishPass(); return; }
         String key = batch.next(); GravesConfig record;
         synchronized (this) { record = savingDisplays.contains(key) || creating.contains(key) ? null : pending.get(key); }
         if (record == null) { process(batch); return; }

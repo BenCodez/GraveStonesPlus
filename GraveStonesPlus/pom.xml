@@ -72,15 +72,6 @@
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.7.0</version>
-                <configuration>
-                    <argLine>-javaagent:${settings.localRepository}/org/mockito/mockito-core/5.25.0/mockito-core-5.25.0.jar</argLine>
-                    <forkedProcessTimeoutInSeconds>120</forkedProcessTimeoutInSeconds>
-                </configuration>
-            </plugin>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
                 <version>3.5.1</version>
                 <configuration>
@@ -98,6 +89,8 @@
                 <version>3.16.0</version>
                 <configuration>
                     <release>21</release>
+                    <!-- Stack traces keep file names and line numbers. Only debugger variable names are left out. -->
+                    <debuglevel>source,lines</debuglevel>
                     <annotationProcessorPaths>
                         <path>
                             <groupId>org.projectlombok</groupId>
@@ -177,12 +170,77 @@
                         </goals>
                         <configuration>
                             <artifactSet>
-                                <excludes>
-                                    <exclude>com.google.*:*</exclude>
-                                </excludes>
+                                <!-- The AdvancedCore JAR already contains SimpleAPI and every
+                                     library it needs. Adding its dependencies again would
+                                     bundle Rhino, HikariCP and FoliaLib twice. -->
+                                <includes>
+                                    <include>com.bencodez:advancedcore</include>
+                                </includes>
                             </artifactSet>
+                            <transformers>
+                                <!-- Keep service files in step with relocated classes. -->
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer" />
+                            </transformers>
                             <createDependencyReducedPom>false</createDependencyReducedPom>
                             <filters>
+                                <!-- Libraries in the AdvancedCore JAR that GraveStonesPlus never calls.
+                                     PackagedArtifactTest checks what remains. -->
+                                <filter>
+                                    <artifact>com.bencodez:advancedcore</artifact>
+                                    <excludes>
+                                        <!-- Proxy transports: HTTP, Redis and MQTT. -->
+                                        <exclude>com/bencodez/simpleapi/servercomm/http/**</exclude>
+                                        <exclude>com/bencodez/simpleapi/servercomm/redis/**</exclude>
+                                        <exclude>com/bencodez/simpleapi/servercomm/mqtt/**</exclude>
+                                        <exclude>redis/clients/**</exclude>
+                                        <exclude>org/apache/commons/pool2/**</exclude>
+                                        <exclude>org/json/**</exclude>
+                                        <exclude>org/eclipse/paho/**</exclude>
+                                        <exclude>bundle.properties</exclude>
+                                        <exclude>about.html</exclude>
+                                        <exclude>META-INF/services/org.eclipse.paho.*</exclude>
+                                        <!-- Configurate is for platforms without Bukkit's YAML. -->
+                                        <exclude>org/spongepowered/configurate/**</exclude>
+                                        <exclude>io/leangen/geantyref/**</exclude>
+                                        <exclude>net/kyori/option/**</exclude>
+                                        <exclude>META-INF/services/org.spongepowered.configurate.*</exclude>
+                                        <!-- AdvancedCore only parses scripts with Rhino. Nashorn runs them.
+                                             The parser never reaches the script runtime. -->
+                                        <exclude>com/bencodez/advancedcore/rhino/Interpreter*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/IRFactory*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/CodeGenerator*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/JavaAdapter*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/JavaMembers*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/NativeConsole*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/NativeDate*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/NativeGlobal*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/NativeJSON*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/NativeJava*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/NativeMath*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/NativePromise*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/NativeProxy*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/NativeSet*</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/commonjs/**</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/dtoa/**</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/optimizer/**</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/regexp/**</exclude>
+                                        <exclude>com/bencodez/advancedcore/rhino/typedarrays/**</exclude>
+                                        <!-- Keep ClassFileWriter's exception, which Java loads to verify Context. -->
+                                        <exclude>org/mozilla/classfile/ByteCode*</exclude>
+                                        <exclude>org/mozilla/classfile/ClassFileField*</exclude>
+                                        <exclude>org/mozilla/classfile/ClassFileMethod*</exclude>
+                                        <exclude>org/mozilla/classfile/ClassFileWriter.class</exclude>
+                                        <exclude>org/mozilla/classfile/Constant*</exclude>
+                                        <exclude>org/mozilla/classfile/ExceptionTableEntry*</exclude>
+                                        <exclude>org/mozilla/classfile/FieldOrMethodRef*</exclude>
+                                        <exclude>org/mozilla/classfile/SuperBlock*</exclude>
+                                        <exclude>org/mozilla/classfile/TypeInfo*</exclude>
+                                        <exclude>META-INF/services/org.mozilla.javascript.*</exclude>
+                                        <!-- Compile-time annotations. -->
+                                        <exclude>org/intellij/lang/annotations/**</exclude>
+                                        <exclude>org/jetbrains/annotations/**</exclude>
+                                    </excludes>
+                                </filter>
                                 <filter>
                                     <artifact>*:*</artifact>
                                     <excludes>
@@ -192,6 +250,36 @@
                                     </excludes>
                                 </filter>
                             </filters>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.7.0</version>
+                <configuration>
+                    <argLine>-javaagent:${settings.localRepository}/org/mockito/mockito-core/5.25.0/mockito-core-5.25.0.jar</argLine>
+                    <forkedProcessTimeoutInSeconds>120</forkedProcessTimeoutInSeconds>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <excludes><exclude>**/PackagedArtifactTest.java</exclude></excludes>
+                        </configuration>
+                    </execution>
+                    <!-- Runs after shading, against the finished plugin JAR. -->
+                    <execution>
+                        <id>packaged-artifact-test</id>
+                        <phase>package</phase>
+                        <goals><goal>test</goal></goals>
+                        <configuration>
+                            <includes><include>**/PackagedArtifactTest.java</include></includes>
+                            <reportsDirectory>${project.build.directory}/packaged-artifact-reports</reportsDirectory>
+                            <systemPropertyVariables>
+                                <gravestonesplus.packagedJar>${project.build.directory}/${project.name}.jar</gravestonesplus.packagedJar>
+                            </systemPropertyVariables>
                         </configuration>
                     </execution>
                 </executions>
@@ -306,7 +394,7 @@
         <dependency>
             <groupId>com.bencodez</groupId>
             <artifactId>advancedcore</artifactId>
-            <version>3.8.2</version>
+            <version>3.8.4-SNAPSHOT</version>
             <scope>compile</scope>
         </dependency>
         <dependency>

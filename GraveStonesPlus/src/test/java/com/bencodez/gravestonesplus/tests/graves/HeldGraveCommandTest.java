@@ -29,8 +29,9 @@ class HeldGraveCommandTest {
         final ArrayList<String> replies = new ArrayList<>();
         final ConsoleCommandSender console = mock(ConsoleCommandSender.class);
         final String reservation;
-        final GraveClaimLedger ledger;
-        final GraveRestoration restoration;
+        final GraveStorageManager backend = mock(GraveStorageManager.class);
+        GraveClaimLedger ledger;
+        GraveRestoration restoration;
 
         Restarted(String status) throws Exception { this(status, 1); }
         Restarted(String status, int graves) throws Exception {
@@ -41,10 +42,6 @@ class HeldGraveCommandTest {
                     h.grave.getGravesConfig().getTime() - older * 1000L, false, 0, null, null, "PLAYER_HEAD"));
             disk.values = new HashMap<>();
             for (var record : records) disk.values.put(GraveIdentity.of(record), reservation);
-            ledger = new GraveClaimLedger(new DurableFeatureState(h.io, disk, 16), directory.resolve("archive"));
-            assertTrue(FeaturePersistenceTest.await(ledger.loaded()));
-            h.active.clear();
-            when(h.plugin.getGraveClaimLedger()).thenReturn(ledger);
             when(h.plugin.getFeatureIO()).thenReturn(h.io);
             when(h.plugin.getCommands()).thenReturn(handlers);
             var options = mock(com.bencodez.advancedcore.AdvancedCoreConfigOptions.class);
@@ -54,26 +51,53 @@ class HeldGraveCommandTest {
             when(h.config.getBrokenGraveTimeLimit()).thenReturn("7d");
             var cleanup = mock(GraveMarkerCleanup.class);
             when(cleanup.retain(any())).thenReturn(CompletableFuture.completedFuture(true));
+            var ticket = mock(GraveMarkerCleanup.Ticket.class);
+            when(ticket.commit()).thenReturn(CompletableFuture.completedFuture(true));
+            when(cleanup.prepare(any())).thenReturn(ticket);
             when(h.plugin.getMarkerCleanup()).thenReturn(cleanup);
             doAnswer(call -> { h.active.add(call.getArgument(0)); return null; }).when(h.plugin).restoreActiveRecord(any());
-            var backend = mock(GraveStorageManager.class);
             when(backend.loadGraves()).thenReturn(List.copyOf(records));
             when(backend.loadBrokenGraves()).thenReturn(List.of());
-            restoration = new GraveRestoration(h.plugin, backend);
-            when(h.plugin.getGraveRestoration()).thenReturn(restoration);
             when(console.hasPermission(HeldGraves.PERMISSION)).thenReturn(true);
             when(console.getName()).thenReturn("Console");
             doAnswer(call -> { replies.add(call.getArgument(0)); return null; }).when(console).sendMessage(anyString());
             new CommandLoader(h.plugin).loadCommands();
+            startRun();
+        }
+        /** Only the saved reservations and the stored records survive into the next server run. */
+        void startRun() throws Exception {
+            if (restoration != null) restoration.retire();
+            h.active.clear(); h.regionWork.clear(); h.ownerWork.clear();
+            ledger = new GraveClaimLedger(new DurableFeatureState(h.io, disk, 256), directory.resolve("archive"));
+            assertTrue(FeaturePersistenceTest.await(ledger.loaded()));
+            when(h.plugin.getGraveClaimLedger()).thenReturn(ledger);
+            restoration = new GraveRestoration(h.plugin, backend);
+            when(h.plugin.getGraveRestoration()).thenReturn(restoration);
             restoration.start();
             settle();
         }
+        /** The repeating timer is not simulated, so nothing hides restoration work that was forgotten. */
         void settle() throws Exception {
-            for (int i = 0; i < 3; i++) {
+            settle(true);
+        }
+        /** Without region work, a pass stops at the first grave that is being published. */
+        void settle(boolean region) throws Exception {
+            // One pass needs a disk round trip for each grave. Wait for its end, not for a number of rounds.
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+            for (boolean idle = false; ; ) {
                 h.drain();
                 Runnable task;
-                while ((task = h.regionWork.poll()) != null) task.run();
+                if (region) while ((task = h.regionWork.poll()) != null) task.run();
+                boolean done = !region && !h.regionWork.isEmpty() || !passRunning() && h.regionWork.isEmpty() && h.ownerWork.isEmpty();
+                // The disk owner may just be between two passes. Its next barrier settles that.
+                if (done && idle) return;
+                idle = done;
+                assertTrue(System.nanoTime() < deadline, "The restoration pass did not end");
             }
+        }
+        boolean passRunning() throws Exception {
+            var running = GraveRestoration.class.getDeclaredField("running"); running.setAccessible(true);
+            return ((java.util.concurrent.atomic.AtomicBoolean) running.get(restoration)).get();
         }
         List<String> run(String... args) throws Exception {
             replies.clear();
@@ -82,6 +106,30 @@ class HeldGraveCommandTest {
                     .findFirst().orElseThrow().execute(console, args);
             settle();
             return List.copyOf(replies);
+        }
+        /** In the order in which a pass examines them. */
+        List<GraveRestoration.Held> held() {
+            var held = new ArrayList<>(restoration.held());
+            held.sort(Comparator.comparingLong((GraveRestoration.Held entry) -> entry.grave().getTime()).reversed());
+            return held;
+        }
+        Set<String> published() {
+            var identities = new HashSet<String>();
+            for (Grave grave : h.active) identities.add(GraveIdentity.of(grave.getGravesConfig()));
+            return identities;
+        }
+        void assertStillHeld(List<GraveRestoration.Held> expected) {
+            var identities = new HashSet<String>();
+            for (var held : expected) {
+                identities.add(held.identity());
+                assertTrue(ledger.isBlocked(held.identity()));
+                assertEquals(reservation, disk.values.get(held.identity()));
+            }
+            assertEquals(identities, disk.values.keySet());
+            var listed = new HashSet<String>();
+            for (var held : restoration.held()) listed.add(held.identity());
+            assertEquals(identities, listed);
+            assertTrue(Collections.disjoint(identities, published()));
         }
         String id() throws Exception { return run("held").get(1).split(" ")[0]; }
         @Override public void close() throws Exception { restoration.retire(); h.close(); }
@@ -186,8 +234,107 @@ class HeldGraveCommandTest {
             for (String invalid : List.of("0", "3", "-1", "x", "99999999999"))
                 assertEquals(List.of("Choose a page from 1 to 2."), server.run("held", "page", invalid));
             assertTrue(server.run("held", ids.getLast(), "release").getFirst().startsWith("Released."));
-            assertEquals(11, server.disk.values.size());
             assertEquals(1, server.h.active.size());
+            var released = server.published();
+            assertEquals(11, server.restoration.held().size());
+            assertTrue(server.restoration.held().stream().noneMatch(held -> released.contains(held.identity())));
+            server.assertStillHeld(server.restoration.held());
+        }
+    }
+
+    @Test void aGraveReleasedDuringAPassThatAlreadySkippedItIsStillPublished() throws Exception {
+        try (var server = new Restarted("RESERVED:", 12)) {
+            var held = server.held();
+            var last = server.restoration.resolveHeld(held.getLast(), false);
+            server.settle(false);
+            assertTrue(FeaturePersistenceTest.await(last));
+            assertTrue(server.passRunning(), "The pass must wait for the region of the last grave");
+            assertTrue(server.h.active.isEmpty());
+
+            // This pass has already examined the first grave and left it held.
+            assertTrue(FeaturePersistenceTest.await(server.restoration.resolveHeld(held.getFirst(), false)));
+            server.settle();
+            assertEquals(Set.of(held.getFirst().identity(), held.getLast().identity()), server.published());
+            assertEquals(2, server.h.active.size());
+            server.assertStillHeld(held.subList(1, 11));
+        }
+    }
+
+    @Test void aReleasedGraveOutsideTheNextBatchDoesNotWaitForLaterPasses() throws Exception {
+        try (var server = new Restarted("RESERVED:", 130)) {
+            var held = server.held();
+            // The first pass examined 128 graves, so the next one starts at 128 and ends before this one.
+            assertTrue(FeaturePersistenceTest.await(server.restoration.resolveHeld(held.get(127), false)));
+            server.settle();
+            assertEquals(Set.of(held.get(127).identity()), server.published());
+            assertEquals(1, server.h.active.size());
+            held.remove(127);
+            server.assertStillHeld(held);
+        }
+    }
+
+    @Test void simultaneousReleasesPublishEachChosenGraveOnce() throws Exception {
+        try (var server = new Restarted("RESERVED:", 12)) {
+            var held = server.held();
+            var chosen = List.of(held.get(0), held.get(3), held.get(6), held.get(11));
+            var start = new java.util.concurrent.CyclicBarrier(8);
+            var releases = new ArrayList<CompletableFuture<Boolean>>();
+            // Two administrators release the same four graves while the timer starts passes of its own.
+            for (int i = 0; i < 8; i++) {
+                var grave = chosen.get(i % 4);
+                var result = new CompletableFuture<Boolean>();
+                releases.add(result);
+                Thread.ofPlatform().daemon().start(() -> {
+                    try {
+                        start.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                        server.restoration.retry();
+                        server.restoration.resolveHeld(grave, false).whenComplete((saved, failure) -> {
+                            if (failure == null) result.complete(saved); else result.completeExceptionally(failure);
+                        });
+                    } catch (Throwable failure) { result.completeExceptionally(failure); }
+                });
+            }
+            int saved = 0;
+            for (var release : releases) if (FeaturePersistenceTest.await(release)) saved++;
+            server.settle();
+            assertEquals(4, saved, "Only one of two equal decisions counts");
+            var identities = new HashSet<String>();
+            chosen.forEach(grave -> identities.add(grave.identity()));
+            assertEquals(identities, server.published());
+            assertEquals(4, server.h.active.size());
+            // Later passes, as the timer starts them, do not offer a grave twice.
+            server.restoration.retry(); server.settle();
+            verify(server.h.plugin, times(4)).restoreActiveRecord(any());
+            server.assertStillHeld(held.stream().filter(grave -> !chosen.contains(grave)).toList());
+        }
+    }
+
+    @Test void aSavedReleaseSurvivesARestartBeforePublicationAndIsRecoveredOnce() throws Exception {
+        try (var server = new Restarted("RESERVED:", 12)) {
+            var held = server.held();
+            var released = held.getFirst();
+            assertEquals(server.h.identity(), released.identity());
+            assertTrue(FeaturePersistenceTest.await(server.restoration.resolveHeld(released, false)));
+            server.settle(false);
+            assertTrue(server.h.active.isEmpty(), "The server stops before the region publishes the grave");
+            server.startRun();
+            assertEquals(Set.of(released.identity()), server.published());
+            assertEquals(1, server.h.active.size());
+            server.assertStillHeld(held.subList(1, 12));
+
+            var grave = server.h.active.getFirst();
+            grave.claim(server.h.owner); grave.claim(server.h.owner);
+            server.settle();
+            verify(server.h.owner, times(1)).giveExp(17);
+            verify(server.h.ownerInventory, times(1)).setItem(4, server.h.cloned);
+            assertEquals(GraveClaimLedger.Restoration.PAID, FeaturePersistenceTest.await(server.ledger.restoration(released.identity())));
+
+            // The stored record can outlive a crash after the payout, but it is not offered again.
+            grave.getGravesConfig().setDestroyed(false);
+            server.startRun();
+            assertTrue(server.h.active.isEmpty());
+            verify(server.h.owner, times(1)).giveExp(17);
+            server.assertStillHeld(held.subList(1, 12));
         }
     }
 

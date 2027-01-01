@@ -394,7 +394,7 @@
         <dependency>
             <groupId>com.bencodez</groupId>
             <artifactId>advancedcore</artifactId>
-            <version>3.8.4-SNAPSHOT</version>
+            <version>3.8.5</version>
             <scope>compile</scope>
         </dependency>
         <dependency>
